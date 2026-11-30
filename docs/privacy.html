@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — Memo Clipboard Manager</title>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="style.css" />
+    <style>
+      .legal { max-width: 820px; margin: 48px auto 72px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 40px; }
+      .legal h1 { font-size: 2rem; margin-bottom: 6px; }
+      .legal .updated { color: var(--muted); font-size: 0.9rem; margin-bottom: 28px; }
+      .legal h2 { font-size: 1.2rem; margin: 28px 0 10px; color: #93c5fd; }
+      .legal p, .legal li { color: var(--muted); font-size: 0.96rem; margin-bottom: 10px; }
+      .legal ul { padding-left: 20px; }
+      .legal code { background: var(--surface-2); padding: 2px 6px; border-radius: 5px; color: var(--text); font-size: 0.88rem; }
+    </style>
+  </head>
+  <body>
+    <div class="hero-glow" aria-hidden="true"></div>
+    <header class="navbar">
+      <div class="container navbar-inner">
+        <a href="index.html" class="brand">
+          <img src="logo.png" alt="Memo Logo" />
+          <span>Memo</span>
+        </a>
+        <nav class="nav-links">
+          <a href="index.html">Home</a>
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms &amp; Disclaimer</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container">
+      <article class="legal">
+        <h1>Privacy Policy</h1>
+        <p class="updated">Last updated: November 30, 2026 · Applies to Memo (Windows, macOS, Linux)</p>
+
+        <p>
+          <strong>Memo</strong> is an open-source, local-first clipboard manager. Your privacy is a core architectural guarantee, not an afterthought.
+        </p>
+
+        <h2>1. Zero Network Activity &amp; Zero Telemetry</h2>
+        <p>
+          This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+        </p>
+        <ul>
+          <li>Memo does <strong>not</strong> collect analytics, crash reports, usage metrics, or diagnostics.</li>
+          <li>Memo does <strong>not</strong> sync your clipboard history to any cloud server.</li>
+          <li>The only optional network action occurs when you explicitly click a URL's <em>Open in Browser</em> button or run the optional npm CLI downloader to fetch a release binary from GitHub.</li>
+        </ul>
+
+        <h2>2. Local Data Storage</h2>
+        <p>All clipboard history, folders, and settings remain strictly on your device:</p>
+        <ul>
+          <li><strong>Windows:</strong> <code>%APPDATA%\memo\memo.db</code>, <code>%APPDATA%\memo\images\</code>, and <code>%APPDATA%\memo\settings.json</code></li>
+          <li><strong>macOS:</strong> <code>~/Library/Application Support/memo/</code></li>
+          <li><strong>Linux:</strong> <code>~/.local/share/memo/</code></li>
+        </ul>
+
+        <h2>3. Sensitive Content &amp; Password Manager Protection</h2>
+        <ul>
+          <li>Memo automatically honors Windows clipboard privacy formats (<code>ExcludeClipboardContentFromMonitorProcessing</code>, <code>Clipboard Viewer Ignore</code>, and <code>CanIncludeInClipboardHistory = 0</code>).</li>
+          <li>By default, Memo blacklists common password managers (<code>keepass.exe</code>, <code>keepassxc.exe</code>, <code>1password.exe</code>, <code>bitwarden.exe</code>) so copied secrets are never stored.</li>
+          <li>You can pause clipboard monitoring at any time from the system tray or Settings (<code>⚙</code>).</li>
+        </ul>
+
+        <h2>4. Data Retention &amp; Deletion</h2>
+        <p>
+          Memo automatically purges unpinned, ungrouped items based on your configured limits (default: 2,000 items / 30 days). You may delete individual clips, clear unpinned history from the tray menu, or delete the local data folder at any time to permanently erase all stored data.
+        </p>
+
+        <h2>5. Code Signing Transparency</h2>
+        <p>
+          Official Windows release binaries are signed via <strong>SignPath.io</strong> using a certificate issued by the <strong>SignPath Foundation</strong>, built directly from public source code in <a href="https://github.com/onursercanyilmaz/memo" style="color:#93c5fd;">github.com/onursercanyilmaz/memo</a>.
+        </p>
+
+        <h2>6. Contact</h2>
+        <p>
+          For privacy questions or security reports, please open an issue at <a href="https://github.com/onursercanyilmaz/memo/issues" style="color:#93c5fd;">github.com/onursercanyilmaz/memo/issues</a>.
+        </p>
+      </article>
+    </main>
+
+    <footer>
+      <div class="container">
+        <p>
+          Memo · MIT License ·
+          <a href="index.html">Home</a> ·
+          <a href="privacy.html">Privacy Policy</a> ·
+          <a href="terms.html">Terms &amp; Disclaimer</a>
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>

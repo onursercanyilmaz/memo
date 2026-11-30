@@ -140,6 +140,7 @@ cargo build --release
 - **100% Local & Offline:** All clipboard history is stored locally in `%APPDATA%\memo\memo.db` and `%APPDATA%\memo\images\`. Zero telemetry, zero network calls.
 - **OS Privacy Compliance:** Automatically ignores clipboard entries marked with `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, or `CanIncludeInClipboardHistory = 0`.
 - **App Blacklist:** Skips password managers (`keepass.exe`, `keepassxc.exe`, `1password.exe`, `bitwarden.exe`) by default (configurable in `%APPDATA%\memo\settings.json`).
+- **Legal & Policies:** [Privacy Policy](https://onursercanyilmaz.github.io/memo/privacy.html) · [Terms of Use & Disclaimer](https://onursercanyilmaz.github.io/memo/terms.html)
 
 ---
 
