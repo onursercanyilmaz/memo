@@ -1,6 +1,8 @@
 # Rust build outputs
 /target/
 /dist/
+/prebuilds/
+*.tgz
 node_modules/
 **/*.rs.bk
 *.pdb

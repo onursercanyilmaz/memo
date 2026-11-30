@@ -10,4 +10,5 @@ build.rs
 Cargo.toml
 Cargo.lock
 memo.manifest
+learned.md
 *.log

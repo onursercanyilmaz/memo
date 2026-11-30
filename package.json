@@ -1,36 +1,56 @@
 {
   "name": "memo-clipboard",
-  "version": "0.2.1",
-  "description": "Ultra-lightweight, native cross-platform clipboard manager written in pure Rust (Windows, macOS, Linux)",
-  "main": "bin/memo.js",
-  "bin": {
-    "memo": "bin/memo.js"
-  },
+  "version": "0.2.2",
+  "description": "Ultra-lightweight, blazing-fast native clipboard manager for Windows, macOS & Linux written in pure Rust — SQLite + FTS5 search, rich text, images, folders, themes & instant auto-paste.",
+  "author": "Onur Sercan Yılmaz <onursercanyilmaz@users.noreply.github.com>",
+  "license": "MIT",
+  "homepage": "https://onursercanyilmaz.github.io/memo/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/onursercanyilmaz/memo.git"
   },
-  "homepage": "https://onursercanyilmaz.github.io/memo/",
   "bugs": {
     "url": "https://github.com/onursercanyilmaz/memo/issues"
   },
+  "main": "bin/memo.js",
+  "bin": {
+    "memo": "./bin/memo.js",
+    "memo-clipboard": "./bin/memo.js"
+  },
+  "files": [
+    "bin/**/*",
+    "prebuilds/**/*",
+    "assets/**/*",
+    "scripts/install.ps1",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "start": "node bin/memo.js",
+    "status": "node bin/memo.js --status",
+    "doctor": "node bin/memo.js --doctor",
     "build": "cargo build --release",
-    "test": "cargo test",
+    "test": "cargo test && node -c bin/memo.js && node -c scripts/prepare-npm.js",
+    "prepare:npm": "node scripts/prepare-npm.js",
+    "prepublishOnly": "node scripts/prepare-npm.js",
     "install:windows": "powershell -ExecutionPolicy Bypass -File scripts/install.ps1"
   },
   "keywords": [
     "clipboard",
     "clipboard-manager",
-    "rust",
+    "clipboard-history",
+    "macos",
     "windows",
-    "direct2d",
+    "linux",
+    "rust",
+    "menu-bar",
+    "system-tray",
     "ditto-alternative",
-    "productivity"
+    "maccy-alternative",
+    "paste",
+    "productivity",
+    "cli"
   ],
-  "author": "Onur Sercan Yilmaz",
-  "license": "MIT",
   "engines": {
     "node": ">=18.0.0"
   },

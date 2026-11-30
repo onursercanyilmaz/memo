@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (e.g. v0.2.1)"
+        description: "Release tag (e.g. v0.2.2)"
         required: false
-        default: "v0.2.1"
+        default: "v0.2.2"
 
 permissions:
   contents: write
@@ -40,7 +40,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgtk-3-dev fuse libfuse2
+          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgtk-3-dev libxdo-dev libayatana-appindicator3-dev fuse libfuse2
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -123,17 +123,55 @@ jobs:
           chmod +x appimagetool.AppImage
           ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run "$APP_DIR" "dist/memo_${VER}_x86_64.AppImage"
 
-      - name: Package macOS (.dmg & .zip)
+      - name: Package macOS (.dmg & .zip — arm64 + x64, Sign & Notarize)
         if: runner.os == 'macOS'
+        env:
+          MAC_CERT_P12: ${{ secrets.CSC_LINK }}
+          MAC_CERT_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           VER="${{ steps.ver.outputs.version }}"
-          ARCH=$(uname -m)
-          mkdir -p dist Memo.app/Contents/MacOS Memo.app/Contents/Resources
-          cp target/release/memo "dist/memo-macos-${ARCH}"
-          cp target/release/memo Memo.app/Contents/MacOS/memo
-          chmod +x Memo.app/Contents/MacOS/memo
+          mkdir -p dist
 
-          # Build .icns from assets/memo.png
+          # Build both Apple Silicon (arm64) and Intel (x64) binaries
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+
+          # Import Developer ID certificate + Apple G2 intermediate CA into temporary keychain (if configured)
+          SIGN_IDENTITY="-"
+          SIGN_FLAGS=""
+          if [ -n "$MAC_CERT_P12" ] && [ -n "$MAC_CERT_PASSWORD" ]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+            KEYCHAIN_PASS="$(openssl rand -hex 16)"
+            CERT_PATH="$RUNNER_TEMP/dev-id.p12"
+            G2_CA_PATH="$RUNNER_TEMP/DeveloperIDG2CA.cer"
+
+            echo "$MAC_CERT_P12" | base64 --decode > "$CERT_PATH"
+            curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$G2_CA_PATH"
+
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+
+            EXISTING_KCS=$(security list-keychains -d user | tr -d '"' | tr '\n' ' ')
+            security list-keychains -d user -s "$KEYCHAIN_PATH" $EXISTING_KCS
+
+            security import "$G2_CA_PATH" -k "$KEYCHAIN_PATH" -T /usr/bin/codesign -T /usr/bin/productbuild
+            security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productbuild
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH" >/dev/null
+
+            FOUND_ID=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F '"' '/Developer ID Application/ {print $2; exit}')
+            if [ -n "$FOUND_ID" ]; then
+              SIGN_IDENTITY="$FOUND_ID"
+              SIGN_FLAGS="--options runtime --timestamp"
+              echo "Using Apple Developer ID identity: $SIGN_IDENTITY"
+            fi
+          fi
+
+          # Build .icns from assets/memo.png once
           mkdir -p memo.iconset
           sips -z 16 16     assets/memo.png --out memo.iconset/icon_16x16.png
           sips -z 32 32     assets/memo.png --out memo.iconset/icon_16x16@2x.png
@@ -142,9 +180,26 @@ jobs:
           sips -z 128 128   assets/memo.png --out memo.iconset/icon_128x128.png
           sips -z 256 256   assets/memo.png --out memo.iconset/icon_128x128@2x.png
           cp assets/memo.png memo.iconset/icon_256x256.png
-          iconutil -c icns memo.iconset -o Memo.app/Contents/Resources/memo.icns
+          iconutil -c icns memo.iconset -o memo.icns
 
-          cat > Memo.app/Contents/Info.plist << EOF
+          package_mac_arch() {
+            local RUST_TARGET="$1"
+            local LABEL_ARCH="$2"
+            local BIN_SRC="target/${RUST_TARGET}/release/memo"
+            local APP_DIR="build-${LABEL_ARCH}/Memo.app"
+
+            rm -rf "build-${LABEL_ARCH}"
+            mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+
+            cp "$BIN_SRC" "dist/memo-macos-${LABEL_ARCH}"
+            chmod +x "dist/memo-macos-${LABEL_ARCH}"
+            codesign --force $SIGN_FLAGS --sign "$SIGN_IDENTITY" "dist/memo-macos-${LABEL_ARCH}"
+
+            cp "$BIN_SRC" "${APP_DIR}/Contents/MacOS/memo"
+            chmod +x "${APP_DIR}/Contents/MacOS/memo"
+            cp memo.icns "${APP_DIR}/Contents/Resources/memo.icns"
+
+            cat > "${APP_DIR}/Contents/Info.plist" << EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -156,12 +211,41 @@ jobs:
             <key>CFBundleShortVersionString</key><string>$VER</string>
             <key>CFBundleIconFile</key><string>memo</string>
             <key>NSHighResolutionCapable</key><true/>
+            <key>LSUIElement</key><true/>
           </dict>
           </plist>
           EOF
 
-          ditto -c -k --keepParent Memo.app "dist/Memo-${VER}-${ARCH}.zip"
-          hdiutil create -volname "Memo" -srcfolder Memo.app -ov -format UDZO "dist/Memo-${VER}-${ARCH}.dmg"
+            codesign --force --deep $SIGN_FLAGS --sign "$SIGN_IDENTITY" "${APP_DIR}"
+            codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
+
+            local ZIP_OUT="dist/Memo-${VER}-${LABEL_ARCH}.zip"
+            local DMG_OUT="dist/Memo-${VER}-${LABEL_ARCH}.dmg"
+
+            ditto -c -k --keepParent "${APP_DIR}" "$ZIP_OUT"
+            hdiutil create -volname "Memo" -srcfolder "${APP_DIR}" -ov -format UDZO "$DMG_OUT"
+
+            if [ "$SIGN_IDENTITY" != "-" ]; then
+              codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_OUT"
+              if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+                xcrun notarytool submit "$DMG_OUT" \
+                  --apple-id "$APPLE_ID" \
+                  --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                  --team-id "$APPLE_TEAM_ID" \
+                  --wait
+                xcrun stapler staple "$DMG_OUT"
+
+                xcrun notarytool submit "$ZIP_OUT" \
+                  --apple-id "$APPLE_ID" \
+                  --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                  --team-id "$APPLE_TEAM_ID" \
+                  --wait
+              fi
+            fi
+          }
+
+          package_mac_arch "aarch64-apple-darwin" "arm64"
+          package_mac_arch "x86_64-apple-darwin"  "x64"
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
@@ -207,17 +291,29 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Node.js for npm publish
-        if: env.NPM_TOKEN != ''
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           registry-url: "https://registry.npmjs.org"
 
-      - name: Publish to npm (if NPM_TOKEN is set)
-        if: env.NPM_TOKEN != ''
+      - name: Bundle prebuilt binaries & publish to npm
+        continue-on-error: true
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --access public
+        run: |
+          TAG="${{ inputs.tag_name || github.ref_name }}"
+          VER="${TAG#v}"
+          mkdir -p prebuilds
+          for bin in memo-windows-x64.exe memo-macos-arm64 memo-macos-x64 memo-linux-x64; do
+            if [ -f "dist/$bin" ]; then
+              cp "dist/$bin" "prebuilds/$bin"
+              chmod +x "prebuilds/$bin" || true
+            fi
+          done
+          ls -lh prebuilds/
+          npm version "$VER" --no-git-tag-version --allow-same-version
+          if [ -n "$NPM_TOKEN" ]; then
+            NODE_AUTH_TOKEN="$NPM_TOKEN" npm publish --provenance --access public --ignore-scripts
+          else
+            npm publish --provenance --access public --ignore-scripts
+          fi

@@ -34,13 +34,20 @@ impl ClipKind {
         }
     }
 
+    #[allow(dead_code)]
     pub fn badge_label(&self) -> &'static str {
-        match self {
-            ClipKind::Text => "TXT",
-            ClipKind::Link => "URL",
-            ClipKind::Code => "KOD",
-            ClipKind::Image => "IMG",
-            ClipKind::Files => "DOSYA",
+        self.badge_label_lang(true)
+    }
+
+    pub fn badge_label_lang(&self, turkish: bool) -> &'static str {
+        match (self, turkish) {
+            (ClipKind::Text, _) => "TXT",
+            (ClipKind::Link, _) => "URL",
+            (ClipKind::Code, true) => "KOD",
+            (ClipKind::Code, false) => "CODE",
+            (ClipKind::Image, _) => "IMG",
+            (ClipKind::Files, true) => "DOSYA",
+            (ClipKind::Files, false) => "FILE",
         }
     }
 }
@@ -151,6 +158,29 @@ pub fn make_preview_line(text: &str, max_chars: usize) -> String {
     } else {
         out
     }
+}
+
+pub fn build_fts_query(search: &str) -> Option<String> {
+    let tokens: Vec<&str> = search
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = tokens.into_iter().map(|t| format!("\"{}\"*", t)).collect();
+    Some(parts.join(" AND "))
+}
+
+fn escape_like(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        if ch == '\\' || ch == '%' || ch == '_' {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 impl Database {
@@ -294,6 +324,25 @@ impl Database {
         offset: usize,
     ) -> SqlResult<Vec<ClipItem>> {
         let trimmed = search.trim();
+        if !trimmed.is_empty() {
+            if let Some(fts_expr) = build_fts_query(trimmed) {
+                let fts_items = self.query_clips_internal(Some((&fts_expr, true)), tab, limit, offset)?;
+                if !fts_items.is_empty() || offset > 0 {
+                    return Ok(fts_items);
+                }
+            }
+            return self.query_clips_internal(Some((trimmed, false)), tab, limit, offset);
+        }
+        self.query_clips_internal(None, tab, limit, offset)
+    }
+
+    fn query_clips_internal(
+        &self,
+        search_mode: Option<(&str, bool)>,
+        tab: FilterTab,
+        limit: usize,
+        offset: usize,
+    ) -> SqlResult<Vec<ClipItem>> {
         let mut where_clauses: Vec<String> = Vec::new();
         let mut bind_values: Vec<rusqlite::types::Value> = Vec::new();
 
@@ -312,11 +361,21 @@ impl Database {
             }
         }
 
-        if !trimmed.is_empty() {
-            let like_pattern = format!("%{}%", trimmed);
-            where_clauses.push("(c.content_text LIKE ? OR c.source_app LIKE ?)".to_string());
-            bind_values.push(like_pattern.clone().into());
-            bind_values.push(like_pattern.into());
+        if let Some((term, use_fts)) = search_mode {
+            if use_fts {
+                where_clauses.push(
+                    "c.id IN (SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?)".to_string(),
+                );
+                bind_values.push(term.to_string().into());
+            } else {
+                let like_pattern = format!("%{}%", escape_like(term));
+                where_clauses.push(
+                    "(c.content_text LIKE ? ESCAPE '\\' OR c.source_app LIKE ? ESCAPE '\\')"
+                        .to_string(),
+                );
+                bind_values.push(like_pattern.clone().into());
+                bind_values.push(like_pattern.into());
+            }
         }
 
         let where_sql = if where_clauses.is_empty() {
@@ -705,5 +764,49 @@ mod tests {
         assert_eq!(detect_text_kind("fn main() {\n    println!(\"hi\");\n}"), ClipKind::Code);
         assert_eq!(detect_text_kind("Merhaba dünya"), ClipKind::Text);
         assert_eq!(make_preview_line("  satır 1 \n  satır 2  ", 50), "satır 1 satır 2");
+    }
+
+    #[test]
+    fn test_fts5_search_like_fallback_and_pagination() {
+        assert_eq!(
+            build_fts_query("docs.rs"),
+            Some("\"docs\"* AND \"rs\"*".to_string())
+        );
+        assert_eq!(build_fts_query("=>"), None);
+
+        let db = Database::open_in_memory().unwrap();
+        for i in 0..5 {
+            db.upsert_clip(NewClip {
+                kind: ClipKind::Text,
+                content_text: format!("pagination item {} 100% ready", i),
+                html_data: None,
+                rtf_data: None,
+                image_path: None,
+                image_width: 0,
+                image_height: 0,
+                file_paths: None,
+                source_app: "Terminal".into(),
+                content_hash: format!("p{}", i),
+            })
+            .unwrap();
+        }
+
+        // FTS5 prefix match
+        let fts_hits = db.query_clips("paginat", FilterTab::All, 10, 0).unwrap();
+        assert_eq!(fts_hits.len(), 5);
+
+        // Mid-word substring fallback via LIKE
+        let sub_hits = db.query_clips("gination", FilterTab::All, 10, 0).unwrap();
+        assert_eq!(sub_hits.len(), 5);
+
+        // Escaped wildcard '%' in LIKE fallback
+        let pct_hits = db.query_clips("100%", FilterTab::All, 10, 0).unwrap();
+        assert_eq!(pct_hits.len(), 5);
+        let non_matching_pct = db.query_clips("999%", FilterTab::All, 10, 0).unwrap();
+        assert!(non_matching_pct.is_empty());
+
+        // Pagination (limit + 1 check)
+        let page = db.query_clips("", FilterTab::All, 3, 0).unwrap();
+        assert_eq!(page.len(), 3);
     }
 }

@@ -1,8 +1,8 @@
 [package]
 name = "memo"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
-description = "Ultra-lightweight, fast native Windows clipboard manager written in pure Rust + Direct2D"
+description = "Ultra-lightweight, fast native cross-platform clipboard manager written in pure Rust"
 
 [dependencies]
 rusqlite = { version = "0.32", features = ["bundled"] }
@@ -41,6 +41,14 @@ windows = { version = "0.58", features = [
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 arboard = "3.4"
 eframe = "0.29"
+tray-icon = "0.19"
+global-hotkey = "0.6"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSAutoreleasePool"] }
+objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSWorkspace", "NSRunningApplication", "NSApplication"] }
+core-graphics = "0.23"
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 winres = "0.1"

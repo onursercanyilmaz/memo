@@ -13,10 +13,64 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum UiLanguage {
+    #[default]
+    English,
+    Turkish,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum ThemeMode {
+    #[default]
     Dark,
     Light,
+    Nord,
+    Dracula,
+    Emerald,
+    Amber,
+}
+
+impl ThemeMode {
+    pub const ALL: [ThemeMode; 6] = [
+        ThemeMode::Dark,
+        ThemeMode::Light,
+        ThemeMode::Nord,
+        ThemeMode::Dracula,
+        ThemeMode::Emerald,
+        ThemeMode::Amber,
+    ];
+
+    pub fn is_dark(self) -> bool {
+        self != ThemeMode::Light
+    }
+
+    #[allow(dead_code)]
+    pub fn next(self) -> Self {
+        match self {
+            ThemeMode::Dark => ThemeMode::Nord,
+            ThemeMode::Nord => ThemeMode::Dracula,
+            ThemeMode::Dracula => ThemeMode::Emerald,
+            ThemeMode::Emerald => ThemeMode::Amber,
+            ThemeMode::Amber => ThemeMode::Light,
+            ThemeMode::Light => ThemeMode::Dark,
+        }
+    }
+
+    pub fn label(self, is_tr: bool) -> &'static str {
+        match (self, is_tr) {
+            (ThemeMode::Dark, false) => "🌌 Midnight",
+            (ThemeMode::Dark, true) => "🌌 Gece Mavisi",
+            (ThemeMode::Light, false) => "☀ Daylight",
+            (ThemeMode::Light, true) => "☀ Gün Işığı",
+            (ThemeMode::Nord, _) => "❄ Nord",
+            (ThemeMode::Dracula, _) => "🧛 Dracula",
+            (ThemeMode::Emerald, false) => "🌲 Emerald",
+            (ThemeMode::Emerald, true) => "🌲 Zümrüt",
+            (ThemeMode::Amber, false) => "🔥 Amber",
+            (ThemeMode::Amber, true) => "🔥 Kehribar",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +124,7 @@ impl HotkeyBinding {
         m
     }
 
+    #[allow(dead_code)]
     pub fn matches(&self, ctrl: bool, shift: bool, alt: bool, vk: u32) -> bool {
         self.ctrl == ctrl && self.shift == shift && self.alt == alt && self.vk == vk
     }
@@ -83,9 +138,15 @@ impl HotkeyBinding {
             parts.push("Shift".to_string());
         }
         if self.alt {
+            #[cfg(target_os = "macos")]
+            parts.push("Option".to_string());
+            #[cfg(not(target_os = "macos"))]
             parts.push("Alt".to_string());
         }
         if self.win {
+            #[cfg(target_os = "macos")]
+            parts.push("Cmd".to_string());
+            #[cfg(not(target_os = "macos"))]
             parts.push("Win".to_string());
         }
         parts.push(vk_to_name(self.vk));
@@ -167,6 +228,7 @@ pub struct Settings {
     pub max_text_bytes: usize,
     pub max_image_bytes: usize,
     pub theme: ThemeMode,
+    pub language: UiLanguage,
     pub window_pos: WindowPositionMode,
     pub last_x: Option<i32>,
     pub last_y: Option<i32>,
@@ -184,6 +246,7 @@ impl Default for Settings {
             max_text_bytes: 1_048_576,   // 1 MB
             max_image_bytes: 15_728_640, // 15 MB
             theme: ThemeMode::Dark,
+            language: UiLanguage::English,
             window_pos: WindowPositionMode::Center,
             last_x: None,
             last_y: None,
@@ -194,6 +257,11 @@ impl Default for Settings {
                 "keepassxc.exe".into(),
                 "1password.exe".into(),
                 "bitwarden.exe".into(),
+                "1password".into(),
+                "bitwarden".into(),
+                "keepassxc".into(),
+                "passwords".into(),
+                "keychain access".into(),
             ],
             keybindings: KeyBindings::default(),
         }
@@ -255,10 +323,13 @@ impl Settings {
     }
 
     pub fn is_app_blacklisted(&self, process_name: &str) -> bool {
-        let lower = process_name.to_ascii_lowercase();
-        self.blacklisted_apps
-            .iter()
-            .any(|b| b.to_ascii_lowercase() == lower)
+        let lower = process_name.trim().to_ascii_lowercase();
+        let stripped = lower.strip_suffix(".app").unwrap_or(&lower);
+        self.blacklisted_apps.iter().any(|b| {
+            let bl = b.trim().to_ascii_lowercase();
+            let bl_stripped = bl.strip_suffix(".app").unwrap_or(&bl);
+            !bl_stripped.is_empty() && (lower == bl || stripped == bl_stripped)
+        })
     }
 }
 
@@ -355,9 +426,26 @@ mod tests {
     }
 
     #[test]
+    fn test_theme_modes_cycle_and_labels() {
+        assert_eq!(ThemeMode::default(), ThemeMode::Dark);
+        assert_eq!(ThemeMode::ALL.len(), 6);
+        let mut cur = ThemeMode::Dark;
+        for _ in 0..6 {
+            assert!(!cur.label(false).is_empty());
+            assert!(!cur.label(true).is_empty());
+            cur = cur.next();
+        }
+        assert_eq!(cur, ThemeMode::Dark);
+        assert!(ThemeMode::Nord.is_dark());
+        assert!(!ThemeMode::Light.is_dark());
+    }
+
+    #[test]
     fn test_settings_json_roundtrip_and_blacklist() {
         let s = Settings::default();
         assert!(s.is_app_blacklisted("KeePass.exe"));
+        assert!(s.is_app_blacklisted("1Password"));
+        assert!(s.is_app_blacklisted("Bitwarden.app"));
         assert!(!s.is_app_blacklisted("notepad.exe"));
         let json = serde_json::to_string(&s).unwrap();
         let decoded: Settings = serde_json::from_str(&json).unwrap();

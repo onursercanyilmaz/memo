@@ -1,7 +1,7 @@
 <div align="center">
-  <img src="assets/memo.png" alt="Memo Logo" width="128" height="128" />
+  <img src="https://raw.githubusercontent.com/onursercanyilmaz/memo/main/assets/memo.png" alt="Memo Logo" width="120" height="120" />
   <h1>Memo</h1>
-  <p><strong>Ultra-lightweight, blazing-fast open-source clipboard manager for Windows, macOS &amp; Linux — built with pure Rust.</strong></p>
+  <p><strong>Ultra-lightweight, blazing-fast native clipboard manager for Windows, macOS &amp; Linux — built with pure Rust.</strong></p>
 
   <p>
     <a href="https://onursercanyilmaz.github.io/memo/"><img src="https://img.shields.io/badge/Website-GitHub%20Pages-4F8CFF?style=flat-square" alt="Website" /></a>
@@ -14,152 +14,208 @@
   </p>
 
   <p>
+    <a href="#highlights">Highlights</a> •
     <a href="#installation">Installation</a> •
-    <a href="#features">Features</a> •
-    <a href="#memo-vs-ditto">Memo vs Ditto</a> •
+    <a href="#comparison">Comparison</a> •
     <a href="#keyboard-shortcuts">Shortcuts</a> •
     <a href="#privacy--security">Security</a> •
-    <a href="#code-signing">Code Signing</a>
+    <a href="#building-from-source">Build</a>
   </p>
 </div>
 
 ---
 
-**Memo** is a modern, open-source alternative to **Ditto** for **Windows, macOS, and Linux**, written in **pure Rust**. On Windows it uses native **Win32 API + Direct2D/DirectWrite** (~1.5 MB single `.exe`, ~2.4 MB idle RAM, 0% idle CPU); on macOS and Linux it runs natively via **egui (`eframe`) + `arboard`**, sharing the same fast **SQLite + FTS5** core.
+**Memo** is a modern, privacy-first, open-source clipboard manager written in **pure Rust** — designed with zero Electron/WebView bloat and instant keyboard-driven workflows across **Windows, macOS, and Linux**:
+
+- **Windows:** Native **Win32 API + Direct2D / DirectWrite** (`~1.5 MB` single `.exe`, `~2.4 MB` idle RAM, `0%` idle CPU via `WM_CLIPBOARDUPDATE`).
+- **macOS & Linux:** Native GPU-accelerated **egui (`eframe`)** + dedicated background worker (`0%` idle CPU via `NSPasteboard.changeCount()` on macOS, menu bar / system tray integration, and global hotkeys).
+- **Shared Core:** Embedded **SQLite (WAL mode) + FTS5** full-text index with automatic substring fallback, deduplication, and retention protection.
 
 ```text
-+-----------------------------------------------------------------------+
-|  Search... (Ctrl+V paste, Ctrl+A select, Up/Down)        [*] [Gear]   |
-|  [All] [Pinned] [Text] [Image] [Link] [Files] [Work] [+ Folder]       |
-+------------------------------------+----------------------------------+
-|  [KOD] fn main() { println!... [1] |  Preview                         |
-|        * Code.exe - 2m             |  ------------------------------- |
-|  --------------------------------- |  fn main() {                     |
-|  [CLR] #4F8CFF                 [2] |      println!("Hello Memo!");    |
-|        Figma.exe - 5m              |  }                               |
-|  --------------------------------- |                                  |
-|  [IMG] Image (1920x1080)       [3] |  ------------------------------- |
-|        SnippingTool - 12m          |  Type: KOD | 38 chars | Code.exe |
-|                                    |  [Paste] [Plain] [Edit] [Pin]    |
-+------------------------------------+----------------------------------+
++-------------------------------------------------------------------------+
+|  Search clipboard history...                        [⏸] [EN/TR] [☀] [⚙] |
+|  [All] [📌 Pinned] [Text] [Image] [Link] [Files] [📁 Work ×] [+ Folder] |
++-------------------------------------+-----------------------------------+
+|  [CODE] fn main() { println!... [1] |  fn main() {                      |
+|         Code · now                  |      println!("Hello Memo!");     |
+|  ---------------------------------- |  }                                |
+|  [TXT]  ■ #4F8CFF               [2] |                                   |
+|         Figma · 2m                  |  -------------------------------- |
+|  ---------------------------------- |  Type: CODE · HTML | 38 chars     |
+|  [IMG]  Image (1920×1080)       [3] |  [Paste] [Plain] [Copy] [Edit]    |
+|         Screenshot · 12m            |  [Pin] [📁 Folder ▾] [Delete]     |
++-------------------------------------+-----------------------------------+
 ```
 
 ---
 
-## Features
+## Highlights
 
-- **Zero-Polling Native Listener:** Uses Win32 `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`) — **0% CPU** when idle.
-- **Multi-Format Capture:** Plain text, code snippets, URLs, rich text (`HTML` / `RTF`), images (`PNG` stored on disk outside the DB), and file lists (`CF_HDROP`).
-- **Instant Auto-Paste:** Remembers your previous active window (`HWND`), hides on selection, restores focus, and simulates `Ctrl + V` via `SendInput`.
-- **Customizable Keybindings:** Built-in **Shortcut Recorder** in Settings (`⚙`) lets you assign any global hotkey (`Ctrl/Shift/Alt/Win + Key` or `F1–F12`) and customize every in-window shortcut.
-- **Folders & Pinning Protection:** Organize clips into custom folders or pin (`📌`) important snippets — pinned and folder-assigned items are **never deleted** by automatic retention cleanup.
-- **Multi-Select Merge Paste:** Hold `Ctrl + Click` or `Shift + Click` to select multiple items and paste them merged together in one shot.
-- **Inline Editing & Context Menu:** Press `Ctrl + E` (or right-click any card) to edit text clips in place (`Ctrl + S` to save), move to folders, pin, or paste as plain text.
+- **Zero-Stutter Background Architecture:**
+  - **Windows:** Event-driven `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`) — zero polling.
+  - **macOS:** Dedicated background worker checking `NSPasteboard.changeCount()` in $O(1)$ time with off-thread PNG encoding and zero idle UI repaints.
+- **Multi-Format Capture & Restore:**
+  - Plain text, source code, URLs, rich text (`HTML` & `RTF`), images (`PNG` stored on disk outside SQLite with bounded GPU texture caching), and file copies (`CF_HDROP` on Windows, `NSFilenamesPboardType` in macOS Finder).
+- **Instant Auto-Paste:**
+  - Remembers your previously active application, hides on selection, restores focus, and pastes automatically (`SendInput` on Windows, `CGEvent` `Cmd+V` on macOS, `xdotool` / `wtype` on Linux) — or strips formatting on the fly with `Shift + Enter`.
+- **Live Shortcut Recorder:**
+  - Built-in **Shortcut Recorder** in Settings (`⚙`) lets you record any global toggle shortcut (`Ctrl` / `Shift` / `Alt·Option` / `Win·Cmd` + Key or `F1–F12`) or choose from presets.
+- **Folders & Never-Delete Protection:**
+  - Organize clips into custom folders or pin (`📌`) important snippets. Pinned and folder-assigned clips are **never** removed by automatic retention limits or *Clear Unpinned History*.
+- **Multi-Select Merge Paste & Inline Editor:**
+  - Select multiple clips with `Ctrl/Cmd + Click` or `Shift + Click` to merge-paste them in one shot, or press `Ctrl/Cmd + E` to edit any text/code clip inline (`Ctrl/Cmd + S` to save).
 - **Smart Previews:**
-  - **Hex Colors (`#4F8CFF` / `#f0a`):** Live color swatches in both the list and preview pane.
-  - **JSON:** Automatic pretty-printed preview.
-  - **Links:** One-click `🌐 Open` button to launch URLs in your default browser.
-- **Dark & Light Themes:** Instant toggle, frameless rounded window (`DwmSetWindowAttribute`), draggable top bar, and system tray integration.
+  - **Hex Colors (`#4F8CFF` / `#f0a`):** Live color swatches in both the clip list and preview pane with RGB values.
+  - **JSON:** Automatic pretty-printed formatting.
+  - **Images:** Scaled high-DPI preview with dimensions and usage stats.
+  - **Links:** One-click `🌐 Open` button to open URLs in your default browser.
+- **Bilingual UI & Themes:**
+  - Instant **Dark / Light** theme switch (`☀` / `🌙`) and built-in **English / Turkish (`EN` / `TR`)** interface toggle.
 
 ---
 
-## Memo vs Ditto
+## Comparison
 
-| Capability | Memo (v0.2.0) | Ditto |
-| :--- | :---: | :---: |
-| **Executable Size** | `~1.5 MB` (single `.exe`) | `~14 MB` installed |
-| **Idle Private RAM** | `~2.4 MB` | `~5–8 MB` |
-| **UI Engine** | Modern Two-Pane Direct2D + DirectWrite | Classic Win32 MFC List |
-| **Custom Global & In-App Key Recorder** | ✅ Built-in | ✅ |
-| **Folders & Never-Delete Protection** | ✅ | ✅ |
-| **Multi-Select Merge Paste** | ✅ | ✅ |
-| **Inline Clip Editing (`Ctrl+E`)** | ✅ | ✅ |
-| **Smart Hex Color & JSON Previews** | ✅ | ❌ |
-| **Password Manager Blacklist & Privacy Flags** | ✅ | Partial |
-| **Memory-Safe Core** | ✅ Pure Rust | C++ |
+| Capability | Memo (`v0.2.2`) | Ditto | Electron Clipboard Apps |
+| :--- | :---: | :---: | :---: |
+| **Platforms** | **Windows, macOS, Linux** | Windows only | Cross-platform |
+| **Binary Size** | `~1.5 MB` (Win) / `~4.6 MB` (macOS) | `~14 MB` | `150–300+ MB` |
+| **Idle CPU Usage** | **`0%`** (event / `changeCount` driven) | `0%` | `1–5%` |
+| **UI Stack** | Native Direct2D (Win) / `egui` (Unix) | Win32 MFC | Chromium / WebView |
+| **Rich Text (`HTML` / `RTF`) & Plain Paste** | ✅ | ✅ | Partial |
+| **Custom Global Shortcut Recorder** | ✅ | ✅ | ✅ |
+| **Folders & Retention Protection** | ✅ | ✅ | Varies |
+| **Multi-Select Merge Paste & Inline Edit** | ✅ | ✅ | Partial |
+| **Smart Hex Color, JSON & Image Previews** | ✅ | Image only | Partial |
+| **OS Concealed Password & App Blacklist** | ✅ | Partial | Partial |
+| **Memory-Safe Core** | ✅ Pure Rust | C++ | JS / C++ |
 
 ---
 
 ## Installation
 
-### Option 1: Windows Installer (Recommended)
-Download **`Memo-Setup-vX.Y.Z.exe`** from [GitHub Releases](https://github.com/onursercanyilmaz/memo/releases):
-- Installs to `%LOCALAPPDATA%\Memo` (no admin rights required)
-- Creates a **Desktop shortcut** and Start Menu entry
-- Optional **Start with Windows** integration and clean uninstaller
+### Quick Install via npm / npx (Windows, macOS & Linux)
 
-### Option 2: Portable Executable
-Download **`memo-windows-x64.exe`** from [GitHub Releases](https://github.com/onursercanyilmaz/memo/releases) and run it directly — zero installation required.
+Requires [Node.js 18+](https://nodejs.org/). Automatically detects your OS and CPU architecture (`win32-x64`, `macos-arm64`, `macos-x64`, `linux-x64`) and downloads the matching native binary from GitHub Releases:
 
-### Option 3: Install via npm (Node.js)
 ```bash
 npm install -g memo-clipboard
 memo
 ```
-Or run directly with `npx`:
+
+Or launch directly without global installation:
+
 ```bash
 npx memo-clipboard
 ```
-*(Automatically downloads the latest Windows release binary on first run if not already installed.)*
 
-### Option 4: One-Click Local Install (from source)
-```powershell
-npm run install:windows
-# or directly:
-powershell -ExecutionPolicy Bypass -File scripts/install.ps1
-```
+The npm package ships **prebuilt native binaries** for `macos-arm64`, `macos-x64`, `linux-x64` and `windows-x64`, so it starts right away with no Rust toolchain and no extra download.
 
-### Option 5: Build from Source (Pure Rust)
-```powershell
-cargo test
-cargo build --release
-# Output: target/release/memo.exe
-```
+| Command | Description |
+| :--- | :--- |
+| `memo` | Start Memo in the background (it won't start a second copy if one is already running) |
+| `memo --status` | Show process status, binary source and database path |
+| `memo --doctor` | Check platform, binary, database and auto-paste support |
+| `memo --restart` / `memo --stop` | Restart or stop the background instance |
+| `memo --foreground` | Run attached to the terminal and show live logs |
+| `memo --version` / `memo --help` | Show version / help |
+
+---
+
+### Windows
+
+1. **Installer (Recommended):** Download **`Memo-Setup-<version>.exe`** from [GitHub Releases](https://github.com/onursercanyilmaz/memo/releases).
+   - Installs per-user to `%LOCALAPPDATA%\Memo` (no administrator rights required).
+   - Creates Desktop & Start Menu shortcuts, optional *Start with Windows* entry, and clean uninstaller.
+2. **Portable:** Download **`memo-windows-x64.exe`** (or **`Memo-Portable-<version>.exe`**) and run directly.
+3. **PowerShell (from source):**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts/install.ps1
+   ```
+
+---
+
+### macOS (Apple Silicon & Intel)
+
+1. Download **`Memo-<version>-arm64.dmg`** (Apple Silicon) or **`Memo-<version>-x64.dmg`** (Intel) from [GitHub Releases](https://github.com/onursercanyilmaz/memo/releases) and drag **Memo.app** to `/Applications`.
+2. **Unsigned Open-Source App Note:** If macOS Gatekeeper displays an unverified developer prompt on first launch, clear the quarantine attribute once:
+   ```bash
+   xattr -cr /Applications/Memo.app
+   ```
+3. **Auto-Paste Permission (Optional):** Memo runs as a clean menu bar app (`LSUIElement`). To enable automatic `Cmd + V` pasting into the previous window on `Enter`, grant permission under **System Settings → Privacy & Security → Accessibility** (a direct shortcut button is available inside Memo `⚙ Settings`).
+
+---
+
+### Linux (Debian / Ubuntu & AppImage)
+
+- **Debian / Ubuntu (`.deb`):**
+  ```bash
+  sudo dpkg -i memo_<version>_amd64.deb
+  ```
+- **Universal `.AppImage`:**
+  ```bash
+  chmod +x memo_<version>_x86_64.AppImage
+  ./memo_<version>_x86_64.AppImage
+  ```
+- *Optional for Linux Auto-Paste:* Install `xdotool` (X11) or `wtype` (Wayland) so Memo can automatically send `Ctrl + V` to the target window.
 
 ---
 
 ## Keyboard Shortcuts
 
-| Shortcut | Action |
-| :--- | :--- |
-| `Ctrl + Shift + V` | Toggle Memo window *(customizable in `⚙ Settings`)* |
-| `Enter` | Paste selected item (or merge multiple selected items) |
-| `Shift + Enter` | Paste as **plain text** (strips HTML/RTF formatting) |
-| `Ctrl + C` | Copy to clipboard without pasting |
-| `Ctrl + E` | Edit selected text/code clip inline (`Ctrl + S` to save) |
-| `Ctrl + P` | Pin / Unpin item |
-| `Alt + 1..9` | Quick-paste top 9 items |
-| `Ctrl + A` / `Ctrl + V` | Select all / Paste inside search box |
-| `Delete` | Delete selected item |
-| `Esc` | Clear search, cancel edit, or hide window |
+| Shortcut (Windows / Linux) | Shortcut (macOS) | Action |
+| :--- | :--- | :--- |
+| `Ctrl + Shift + V` | `Ctrl + Shift + V` *(customizable)* | Toggle Memo window from anywhere |
+| `Up` / `Down` | `Up` / `Down` | Navigate clipboard history |
+| `Enter` | `Enter` | Paste selected item (or merge-paste multi-selection) |
+| `Shift + Enter` | `Shift + Enter` | Paste as **plain text** (strips HTML/RTF or pastes file paths) |
+| `Ctrl + C` | `Cmd + C` | Copy selected item without hiding |
+| `Ctrl + E` | `Cmd + E` | Edit selected text/code clip inline |
+| `Ctrl + S` | `Cmd + S` | Save inline edit |
+| `Ctrl + P` | `Cmd + P` | Pin / Unpin selected clip |
+| `Alt + 1..9` | `Option + 1..9` | Quick-paste top 9 clips |
+| `Ctrl + Click` / `Shift + Click` | `Cmd + Click` / `Shift + Click` | Multi-select clips for merge paste |
+| `Delete` | `Delete` / `Cmd + Backspace` | Delete selected clip |
+| `Esc` | `Esc` | Cancel edit → clear search → hide window |
 
 ---
 
 ## Privacy & Security
 
-- **100% Local & Offline:** All clipboard history is stored locally in `%APPDATA%\memo\memo.db` and `%APPDATA%\memo\images\`. Zero telemetry, zero network calls.
-- **OS Privacy Compliance:** Automatically ignores clipboard entries marked with `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, or `CanIncludeInClipboardHistory = 0`.
-- **App Blacklist:** Skips password managers (`keepass.exe`, `keepassxc.exe`, `1password.exe`, `bitwarden.exe`) by default (configurable in `%APPDATA%\memo\settings.json`).
-- **Legal & Policies:** [Privacy Policy](https://onursercanyilmaz.github.io/memo/privacy.html) · [Terms of Use & Disclaimer](https://onursercanyilmaz.github.io/memo/terms.html)
+- **100% Local & Offline:** Memo makes **zero** network requests and collects **zero** telemetry. History is stored exclusively on your device:
+  - **Windows:** `%APPDATA%\memo\memo.db` & `%APPDATA%\memo\images\`
+  - **macOS:** `~/Library/Application Support/memo/memo.db` & `images/`
+  - **Linux:** `${XDG_DATA_HOME:-~/.local/share}/memo/memo.db` & `images/`
+- **OS Concealed Clipboard Compliance:**
+  - **Windows:** Ignores `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, and `CanIncludeInClipboardHistory = 0`.
+  - **macOS:** Ignores `org.nspasteboard.ConcealedType`, `org.nspasteboard.TransientType`, `org.nspasteboard.AutoGeneratedType`, and `com.agilebits.onepassword`.
+- **Password Manager Blacklist:** Automatically skips captures from `1Password`, `Bitwarden`, `KeePass`, `KeePassXC`, Apple `Passwords`, and `Keychain Access` (fully customizable in `⚙ Settings` or `settings.json`).
+- **Policies:** [Privacy Policy](https://onursercanyilmaz.github.io/memo/privacy.html) · [Terms of Use & Disclaimer](https://onursercanyilmaz.github.io/memo/terms.html)
 
 ---
 
-## Code Signing
+## Building from Source
 
-> Free code signing provided by **[SignPath.io](https://signpath.io/)**, certificate by **[SignPath Foundation](https://signpath.org/)**.
+### Prerequisites
 
-Our release pipeline (`.github/workflows/release.yml`) is integrated with SignPath.io so signed release binaries eliminate the Windows SmartScreen *"Unknown Publisher"* warning.
+- **Rust 1.80+** (`rustup`)
+- **Linux (Ubuntu/Debian) system headers:**
+  ```bash
+  sudo apt-get update
+  sudo apt-get install -y \
+    libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+    libxkbcommon-dev libgtk-3-dev libxdo-dev libayatana-appindicator3-dev
+  ```
 
-<details>
-<summary>Maintainer setup to activate SignPath.io signing on GitHub Actions</summary>
+### Test, Lint & Build
 
-1. Register the open-source project `onursercanyilmaz/memo` at [SignPath.io](https://about.signpath.io/product/open-source).
-2. Add the following in **GitHub Repository Settings → Secrets and variables → Actions**:
-   - **Secret:** `SIGNPATH_API_TOKEN`
-   - **Variables:** `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` (default: `memo`), `SIGNPATH_SIGNING_POLICY_SLUG` (default: `release-signing`).
-3. Push a new tag (`git tag v0.2.1 && git push --tags`) — signed `Memo-Setup-*.exe` and `memo-windows-x64.exe` will be published automatically.
+```bash
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo build --release
+```
 
-</details>
+The optimized binary is written to `target/release/memo` (`target\release\memo.exe` on Windows).
 
 ---
 
@@ -168,23 +224,33 @@ Our release pipeline (`.github/workflows/release.yml`) is integrated with SignPa
 ```text
 memo/
 ├── src/
-│   ├── main.rs        # Win32 message loop, single-instance guard, tray & hotkey routing
-│   ├── ui.rs          # Software Direct2D / DirectWrite UI, settings, key recorder, context menu
-│   ├── db.rs          # Bundled SQLite + FTS5 schema, folders, retention cleanup
-│   ├── clipboard.rs   # Win32 clipboard listener, multi-format read/write, PNG image & privacy filters
-│   ├── paste.rs       # Global RegisterHotKey, focus capture/restore, SendInput Ctrl+V
-│   ├── tray.rs        # System tray icon & context menu
-│   └── config.rs      # JSON settings, keybindings, Windows Registry autostart
-├── assets/            # App icon (memo.ico & memo.png)
-├── docs/              # GitHub Pages landing site
-├── bin/memo.js        # Node.js CLI wrapper
-├── installer/memo.iss # Inno Setup Windows installer script (Desktop shortcut + uninstaller)
-├── scripts/install.ps1# Local PowerShell installer (Desktop + Start Menu shortcuts)
-└── .github/workflows/ # CI, GitHub Pages, SignPath.io code signing & Release automation
+│   ├── main.rs            # Entry point & Win32 message loop routing
+│   ├── db.rs              # SQLite (WAL) + FTS5/LIKE hybrid search, folders & retention
+│   ├── config.rs          # Settings, keybindings & cross-platform autostart (Registry / LaunchAgents / XDG)
+│   ├── ui.rs              # Windows native Direct2D + DirectWrite two-pane UI
+│   ├── clipboard.rs       # Windows clipboard listener, DIB/HTML/RTF/HDROP & privacy filters
+│   ├── paste.rs           # Windows RegisterHotKey, focus restore & SendInput Ctrl+V
+│   ├── tray.rs            # Windows system tray icon & context menu
+│   ├── unix_app.rs        # macOS & Linux egui UI, shortcut recorder, bilingual EN/TR & caching
+│   ├── unix_clipboard.rs  # Off-thread clipboard worker, PNG encoder & IgnoreHash loop guard
+│   └── unix_platform.rs   # macOS NSPasteboard/NSWorkspace/CGEvent FFI & Linux xdotool/wtype integration
+├── assets/                # Application icons (memo.png & memo.ico)
+├── bin/memo.js            # Zero-dependency Node.js cross-platform binary launcher
+├── docs/                  # GitHub Pages website, privacy policy & terms
+├── installer/memo.iss     # Inno Setup per-user Windows installer script
+├── scripts/install.ps1    # Local PowerShell build & shortcut installer
+├── build.rs               # Windows executable icon resource compiler
+└── .github/workflows/     # Multi-OS CI, GitHub Releases (.exe/.dmg/.deb/.AppImage + npm) & Pages
 ```
+
+---
+
+## Code Signing
+
+> Windows code signing policy is prepared for **[SignPath.io](https://signpath.io/)** (certificate by **[SignPath Foundation](https://signpath.org/)**). Until organization signing credentials are active on a release tag, Windows SmartScreen or macOS Gatekeeper may show a standard prompt for unsigned open-source binaries.
 
 ---
 
 ## License
 
-[MIT](LICENSE)
+Released under the [MIT License](LICENSE).

@@ -12,6 +12,10 @@ mod tray;
 mod ui;
 #[cfg(not(target_os = "windows"))]
 mod unix_app;
+#[cfg(not(target_os = "windows"))]
+mod unix_clipboard;
+#[cfg(not(target_os = "windows"))]
+mod unix_platform;
 
 #[cfg(target_os = "windows")]
 mod win_app {

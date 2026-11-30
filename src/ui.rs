@@ -122,30 +122,82 @@ fn rgba(r: u8, g: u8, b: u8, a: f32) -> D2D1_COLOR_F {
 fn palette(mode: ThemeMode) -> ThemePalette {
     match mode {
         ThemeMode::Dark => ThemePalette {
-            bg: rgba(20, 22, 28, 1.0),
-            surface: rgba(29, 32, 41, 1.0),
-            surface_hover: rgba(38, 42, 54, 1.0),
-            surface_selected: rgba(45, 58, 86, 1.0),
-            border: rgba(54, 59, 74, 1.0),
-            accent: rgba(79, 140, 255, 1.0),
-            accent_soft: rgba(79, 140, 255, 0.18),
-            text_primary: rgba(240, 243, 249, 1.0),
-            text_secondary: rgba(148, 158, 178, 1.0),
-            pin_color: rgba(245, 180, 65, 1.0),
-            danger: rgba(235, 87, 87, 1.0),
+            bg: rgba(15, 23, 42, 1.0),
+            surface: rgba(30, 41, 59, 1.0),
+            surface_hover: rgba(41, 55, 78, 1.0),
+            surface_selected: rgba(30, 58, 95, 1.0),
+            border: rgba(51, 65, 85, 1.0),
+            accent: rgba(56, 189, 248, 1.0),
+            accent_soft: rgba(56, 189, 248, 0.20),
+            text_primary: rgba(248, 250, 252, 1.0),
+            text_secondary: rgba(203, 213, 225, 1.0),
+            pin_color: rgba(251, 191, 36, 1.0),
+            danger: rgba(248, 113, 113, 1.0),
         },
         ThemeMode::Light => ThemePalette {
-            bg: rgba(245, 247, 251, 1.0),
+            bg: rgba(248, 250, 252, 1.0),
             surface: rgba(255, 255, 255, 1.0),
-            surface_hover: rgba(235, 240, 249, 1.0),
-            surface_selected: rgba(219, 232, 255, 1.0),
-            border: rgba(214, 220, 232, 1.0),
+            surface_hover: rgba(241, 245, 249, 1.0),
+            surface_selected: rgba(219, 234, 254, 1.0),
+            border: rgba(203, 213, 225, 1.0),
             accent: rgba(37, 99, 235, 1.0),
             accent_soft: rgba(37, 99, 235, 0.14),
-            text_primary: rgba(22, 26, 36, 1.0),
-            text_secondary: rgba(100, 110, 130, 1.0),
+            text_primary: rgba(15, 23, 42, 1.0),
+            text_secondary: rgba(71, 85, 105, 1.0),
             pin_color: rgba(217, 119, 6, 1.0),
             danger: rgba(220, 38, 38, 1.0),
+        },
+        ThemeMode::Nord => ThemePalette {
+            bg: rgba(36, 41, 51, 1.0),
+            surface: rgba(46, 52, 64, 1.0),
+            surface_hover: rgba(59, 66, 82, 1.0),
+            surface_selected: rgba(67, 76, 94, 1.0),
+            border: rgba(76, 86, 106, 1.0),
+            accent: rgba(136, 192, 208, 1.0),
+            accent_soft: rgba(136, 192, 208, 0.20),
+            text_primary: rgba(236, 239, 244, 1.0),
+            text_secondary: rgba(216, 222, 233, 1.0),
+            pin_color: rgba(235, 203, 139, 1.0),
+            danger: rgba(191, 97, 106, 1.0),
+        },
+        ThemeMode::Dracula => ThemePalette {
+            bg: rgba(30, 31, 41, 1.0),
+            surface: rgba(40, 42, 54, 1.0),
+            surface_hover: rgba(52, 55, 70, 1.0),
+            surface_selected: rgba(68, 71, 90, 1.0),
+            border: rgba(86, 90, 114, 1.0),
+            accent: rgba(189, 147, 249, 1.0),
+            accent_soft: rgba(189, 147, 249, 0.22),
+            text_primary: rgba(248, 248, 242, 1.0),
+            text_secondary: rgba(203, 208, 232, 1.0),
+            pin_color: rgba(241, 250, 140, 1.0),
+            danger: rgba(255, 85, 85, 1.0),
+        },
+        ThemeMode::Emerald => ThemePalette {
+            bg: rgba(15, 25, 22, 1.0),
+            surface: rgba(24, 38, 34, 1.0),
+            surface_hover: rgba(33, 52, 46, 1.0),
+            surface_selected: rgba(28, 69, 58, 1.0),
+            border: rgba(45, 74, 65, 1.0),
+            accent: rgba(52, 211, 153, 1.0),
+            accent_soft: rgba(52, 211, 153, 0.20),
+            text_primary: rgba(240, 253, 244, 1.0),
+            text_secondary: rgba(187, 222, 205, 1.0),
+            pin_color: rgba(251, 191, 36, 1.0),
+            danger: rgba(248, 113, 113, 1.0),
+        },
+        ThemeMode::Amber => ThemePalette {
+            bg: rgba(24, 21, 18, 1.0),
+            surface: rgba(38, 33, 29, 1.0),
+            surface_hover: rgba(52, 45, 39, 1.0),
+            surface_selected: rgba(69, 53, 35, 1.0),
+            border: rgba(78, 67, 57, 1.0),
+            accent: rgba(245, 158, 11, 1.0),
+            accent_soft: rgba(245, 158, 11, 0.22),
+            text_primary: rgba(250, 250, 249, 1.0),
+            text_secondary: rgba(214, 211, 209, 1.0),
+            pin_color: rgba(251, 191, 36, 1.0),
+            danger: rgba(248, 113, 113, 1.0),
         },
     }
 }
@@ -356,7 +408,7 @@ impl AppState {
                 &corner as *const _ as *const _,
                 std::mem::size_of::<i32>() as u32,
             );
-            let dark: i32 = if self.settings.theme == ThemeMode::Dark {
+            let dark: i32 = if self.settings.theme.is_dark() {
                 1
             } else {
                 0
@@ -813,10 +865,7 @@ impl AppState {
                     self.invalidate();
                 }
                 UiAction::ToggleTheme => {
-                    self.settings.theme = match self.settings.theme {
-                        ThemeMode::Dark => ThemeMode::Light,
-                        ThemeMode::Light => ThemeMode::Dark,
-                    };
+                    self.settings.theme = self.settings.theme.next();
                     let _ = self.settings.save();
                     self.apply_dwm_style();
                     self.invalidate();
@@ -1440,7 +1489,7 @@ impl AppState {
                 &rt,
                 &self.fmt_center,
                 theme_rect,
-                if self.settings.theme == ThemeMode::Dark {
+                if self.settings.theme.is_dark() {
                     "☀"
                 } else {
                     "🌙"
