@@ -32,19 +32,19 @@
 - **Shared Core:** Embedded **SQLite (WAL mode) + FTS5** full-text index with automatic substring fallback, deduplication, and retention protection.
 
 ```text
-+-------------------------------------------------------------------------+
-|  Search clipboard history...                        [⏸] [EN/TR] [☀] [⚙] |
-|  [All] [📌 Pinned] [Text] [Image] [Link] [Files] [📁 Work ×] [+ Folder] |
-+-------------------------------------+-----------------------------------+
-|  [CODE] fn main() { println!... [1] |  fn main() {                      |
-|         Code · now                  |      println!("Hello Memo!");     |
-|  ---------------------------------- |  }                                |
-|  [TXT]  ■ #4F8CFF               [2] |                                   |
-|         Figma · 2m                  |  -------------------------------- |
-|  ---------------------------------- |  Type: CODE · HTML | 38 chars     |
-|  [IMG]  Image (1920×1080)       [3] |  [Paste] [Plain] [Copy] [Edit]    |
-|         Screenshot · 12m            |  [Pin] [📁 Folder ▾] [Delete]     |
-+-------------------------------------+-----------------------------------+
++-----------------------------------------------------------------------+
+| Search clipboard history...                   [||] [EN/TR] [*] [Gear] |
+| [All] [Pinned] [Text] [Image] [Link] [Files] [Work x] [+ Folder]      |
++------------------------------------+----------------------------------+
+| [CODE] fn main() { println!... [1] | fn main() {                      |
+|        Code - now                  |     println!("Hello Memo!");     |
+| ---------------------------------- | }                                |
+| [TXT]  #4F8CFF                 [2] |                                  |
+|        Figma - 2m                  | -------------------------------- |
+| ---------------------------------- | Type: CODE | HTML | 38 chars     |
+| [IMG]  Image (1920x1080)       [3] | [Paste] [Plain] [Copy] [Edit]    |
+|        Screenshot - 12m            | [Pin] [Folder v] [Delete]        |
++------------------------------------+----------------------------------+
 ```
 
 ---
@@ -53,7 +53,7 @@
 
 - **Zero-Stutter Background Architecture:**
   - **Windows:** Event-driven `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`) — zero polling.
-  - **macOS:** Dedicated background worker checking `NSPasteboard.changeCount()` in $O(1)$ time with off-thread PNG encoding and zero idle UI repaints.
+  - **macOS:** Dedicated background worker checking `NSPasteboard.changeCount()` in instant `O(1)` time with off-thread PNG encoding and zero idle UI repaints.
 - **Multi-Format Capture & Restore:**
   - Plain text, source code, URLs, rich text (`HTML` & `RTF`), images (`PNG` stored on disk outside SQLite with bounded GPU texture caching), and file copies (`CF_HDROP` on Windows, `NSFilenamesPboardType` in macOS Finder).
 - **Instant Auto-Paste:**
@@ -96,7 +96,7 @@
 
 ### Quick Install via npm / npx (Windows, macOS & Linux)
 
-Requires [Node.js 18+](https://nodejs.org/). Automatically detects your OS and CPU architecture (`win32-x64`, `macos-arm64`, `macos-x64`, `linux-x64`) and downloads the matching native binary from GitHub Releases:
+Requires [Node.js 18+](https://nodejs.org/). Ships prebuilt native binaries for `win32-x64`, `macos-arm64`, `macos-x64`, and `linux-x64` directly inside the package:
 
 ```bash
 npm install -g memo-clipboard
