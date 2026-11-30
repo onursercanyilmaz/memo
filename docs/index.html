@@ -211,18 +211,18 @@
             <h3>🪟 Windows</h3>
             <p data-i18n="dl.inst">Installer (with Desktop shortcut &amp; autostart) or single portable .exe.</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
-              <a href="https://github.com/onursercanyilmaz/memo/releases/latest/download/Memo-Setup-0.2.2.exe" class="btn btn-primary btn-sm">Setup (.exe)</a>
-              <a href="https://github.com/onursercanyilmaz/memo/releases/latest/download/Memo-Portable-0.2.2.exe" class="btn btn-secondary btn-sm">Portable (.exe)</a>
+              <a id="btn-dl-win-setup" href="https://github.com/onursercanyilmaz/memo/releases/latest/download/Memo-Setup-0.2.2.exe" class="btn btn-primary btn-sm">Setup (.exe)</a>
+              <a id="btn-dl-win-portable" href="https://github.com/onursercanyilmaz/memo/releases/latest/download/Memo-Portable-0.2.2.exe" class="btn btn-secondary btn-sm">Portable (.exe)</a>
             </div>
           </div>
           <div class="card">
             <h3>🍎 macOS &amp; 🐧 Linux</h3>
             <p data-i18n="dl.unix">Native .dmg (Apple Silicon &amp; Intel), .deb, and .AppImage packages built with Rust.</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
-              <a href="https://github.com/onursercanyilmaz/memo/releases/latest/download/Memo-0.2.2-arm64.dmg" class="btn btn-primary btn-sm">macOS arm64 (.dmg)</a>
-              <a href="https://github.com/onursercanyilmaz/memo/releases/latest/download/Memo-0.2.2-x64.dmg" class="btn btn-secondary btn-sm">macOS x64 (.dmg)</a>
-              <a href="https://github.com/onursercanyilmaz/memo/releases/latest/download/memo_0.2.2_amd64.deb" class="btn btn-secondary btn-sm">Linux (.deb)</a>
-              <a href="https://github.com/onursercanyilmaz/memo/releases/latest/download/memo_0.2.2_x86_64.AppImage" class="btn btn-secondary btn-sm">AppImage</a>
+              <a id="btn-dl-mac-arm64" href="https://github.com/onursercanyilmaz/memo/releases/latest/download/Memo-0.2.2-arm64.dmg" class="btn btn-primary btn-sm">macOS arm64 (.dmg)</a>
+              <a id="btn-dl-mac-x64" href="https://github.com/onursercanyilmaz/memo/releases/latest/download/Memo-0.2.2-x64.dmg" class="btn btn-secondary btn-sm">macOS x64 (.dmg)</a>
+              <a id="btn-dl-linux-deb" href="https://github.com/onursercanyilmaz/memo/releases/latest/download/memo_0.2.2_amd64.deb" class="btn btn-secondary btn-sm">Linux (.deb)</a>
+              <a id="btn-dl-linux-appimage" href="https://github.com/onursercanyilmaz/memo/releases/latest/download/memo_0.2.2_x86_64.AppImage" class="btn btn-secondary btn-sm">AppImage</a>
             </div>
           </div>
           <div class="card">
@@ -381,6 +381,25 @@ npx memo-clipboard</pre>
           if (dict[el.dataset.i18n]) el.innerHTML = dict[el.dataset.i18n];
         });
       });
+
+      // Automatically resolve download URLs from the latest published GitHub Release (prevents 404s between releases)
+      fetch("https://api.github.com/repos/onursercanyilmaz/memo/releases/latest")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((rel) => {
+          if (!rel || !Array.isArray(rel.assets)) return;
+          const setHref = (id, asset) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.href = asset ? asset.browser_download_url : (rel.html_url || "https://github.com/onursercanyilmaz/memo/releases/latest");
+          };
+          setHref("btn-dl-win-setup", rel.assets.find((a) => /setup.*\.exe$/i.test(a.name)));
+          setHref("btn-dl-win-portable", rel.assets.find((a) => /portable.*\.exe$/i.test(a.name)));
+          setHref("btn-dl-mac-arm64", rel.assets.find((a) => /arm64\.dmg$/i.test(a.name)) || rel.assets.find((a) => /\.dmg$/i.test(a.name)));
+          setHref("btn-dl-mac-x64", rel.assets.find((a) => /x64\.dmg$/i.test(a.name)));
+          setHref("btn-dl-linux-deb", rel.assets.find((a) => /\.deb$/i.test(a.name)));
+          setHref("btn-dl-linux-appimage", rel.assets.find((a) => /\.AppImage$/i.test(a.name)));
+        })
+        .catch(() => {});
     </script>
   </body>
 </html>
