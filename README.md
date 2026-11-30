@@ -1,49 +1,82 @@
 <div align="center">
   <img src="assets/memo.png" alt="Memo Logo" width="128" height="128" />
   <h1>Memo</h1>
-  <p><strong>Ultra-lightweight, blazing-fast Windows clipboard manager built with pure Rust &amp; Direct2D.</strong></p>
+  <p><strong>Ultra-lightweight, blazing-fast open-source Windows clipboard manager built with pure Rust &amp; Direct2D.</strong></p>
 
   <p>
-    <a href="https://onursercanyilmaz.github.io/memo/"><img src="https://img.shields.io/badge/website-GitHub%20Pages-4F8CFF?style=flat-square" alt="Website" /></a>
-    <a href="https://github.com/onursercanyilmaz/memo/releases"><img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?style=flat-square&logo=windows" alt="Windows" /></a>
-    <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/rust-1.80%2B-orange?style=flat-square&logo=rust" alt="Rust" /></a>
+    <a href="https://onursercanyilmaz.github.io/memo/"><img src="https://img.shields.io/badge/Website-GitHub%20Pages-4F8CFF?style=flat-square" alt="Website" /></a>
+    <a href="https://github.com/onursercanyilmaz/memo/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/onursercanyilmaz/memo/ci.yml?style=flat-square&label=CI" alt="CI" /></a>
+    <a href="https://github.com/onursercanyilmaz/memo/releases"><img src="https://img.shields.io/github/v/release/onursercanyilmaz/memo?style=flat-square&color=blue&label=Release" alt="Release" /></a>
     <a href="https://www.npmjs.com/package/memo-clipboard"><img src="https://img.shields.io/badge/npm-memo--clipboard-CB3837?style=flat-square&logo=npm" alt="npm" /></a>
-    <img src="https://img.shields.io/badge/binary-~1.5%20MB-brightgreen?style=flat-square" alt="Binary Size" />
-    <img src="https://img.shields.io/badge/idle%20RAM-~2.4%20MB-blue?style=flat-square" alt="Idle RAM" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square" alt="License" /></a>
+    <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-1.80%2B-orange?style=flat-square&logo=rust" alt="Rust" /></a>
+    <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="License" /></a>
+  </p>
+
+  <p>
+    <a href="#installation">Installation</a> •
+    <a href="#features">Features</a> •
+    <a href="#memo-vs-ditto">Memo vs Ditto</a> •
+    <a href="#keyboard-shortcuts">Shortcuts</a> •
+    <a href="#privacy--security">Security</a> •
+    <a href="#code-signing">Code Signing</a>
   </p>
 </div>
 
 ---
 
-**Memo** is a modern, open-source alternative to Ditto. It captures your clipboard history with **0% idle CPU**, stores it in an **FTS5-indexed SQLite** database, and renders a sleek two-pane **Direct2D / DirectWrite** interface with **customizable global & in-app keybindings** — all in a single **~1.5 MB** native executable with **~2.4 MB** idle private memory.
+**Memo** is a modern, open-source alternative to **Ditto**, written from the ground up in **pure Rust**, **Win32 API**, and **Direct2D / DirectWrite**. It monitors your clipboard with **0% idle CPU**, indexes history in **SQLite + FTS5**, and opens in **< 5 ms** — all in a single **~1.5 MB** executable using **~2.4 MB** idle private memory.
+
+```text
++-----------------------------------------------------------------------+
+|  🔍 Search... (Ctrl+V paste, Ctrl+A select, ↑↓ navigate)    [☀] [⚙]  |
+|  [All] [📌 Pinned] [Text] [Image] [Link] [Files] [📁 Work] [+ Folder] |
++------------------------------------+----------------------------------+
+|  [KOD] fn main() { println!... [1] |  Preview                         |
+|        Code.exe · 2m               |  ------------------------------- |
+| ---------------------------------- |  fn main() {                     |
+|  [███] #4F8CFF                 [2] |      println!("Hello Memo!");    |
+|        Figma.exe · 5m              |  }                               |
+| ---------------------------------- |                                  |
+|  [IMG] Image (1920×1080)       [3] |  ------------------------------- |
+|        SnippingTool · 12m          |  Type: KOD · 38 chars · Code.exe |
+|                                    |  [Paste ↵] [Plain] [✏️ Edit] [📌] |
++------------------------------------+----------------------------------+
+```
+
+---
 
 ## Features
 
-- **Zero-Polling Clipboard Listener:** Uses Win32 `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`) for 0% idle CPU usage.
+- **Zero-Polling Native Listener:** Uses Win32 `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`) — **0% CPU** when idle.
 - **Multi-Format Capture:** Plain text, code snippets, URLs, rich text (`HTML` / `RTF`), images (`PNG` stored on disk outside the DB), and file lists (`CF_HDROP`).
 - **Instant Auto-Paste:** Remembers your previous active window (`HWND`), hides on selection, restores focus, and simulates `Ctrl + V` via `SendInput`.
-- **Customizable Keybindings:** Built-in **Shortcut Recorder** in Settings (`⚙`) lets you assign any global hotkey (`Ctrl/Shift/Alt/Win + Key` or `F1..F12`) and customize in-window actions.
-- **Folders & Pinning Protection:** Organize clips into custom folders or pin (`📌`) important snippets — pinned and folder-assigned items are **never deleted** by retention cleanup.
-- **Multi-Select Merge Paste:** Use `Ctrl + Click` or `Shift + Click` to select multiple items and paste them merged in one shot.
-- **Inline Editing & Context Menu:** Press `Ctrl + E` (or right-click any card) to edit text clips in place, move to folders, pin, or paste as plain text.
+- **Customizable Keybindings:** Built-in **Shortcut Recorder** in Settings (`⚙`) lets you assign any global hotkey (`Ctrl/Shift/Alt/Win + Key` or `F1–F12`) and customize every in-window shortcut.
+- **Folders & Pinning Protection:** Organize clips into custom folders or pin (`📌`) important snippets — pinned and folder-assigned items are **never deleted** by automatic retention cleanup.
+- **Multi-Select Merge Paste:** Hold `Ctrl + Click` or `Shift + Click` to select multiple items and paste them merged together in one shot.
+- **Inline Editing & Context Menu:** Press `Ctrl + E` (or right-click any card) to edit text clips in place (`Ctrl + S` to save), move to folders, pin, or paste as plain text.
 - **Smart Previews:**
   - **Hex Colors (`#4F8CFF` / `#f0a`):** Live color swatches in both the list and preview pane.
   - **JSON:** Automatic pretty-printed preview.
   - **Links:** One-click `🌐 Open` button to launch URLs in your default browser.
-- **Privacy & Blacklist:** Respects `ExcludeClipboardContentFromMonitorProcessing` / `CanIncludeInClipboardHistory` and skips password managers (`keepass.exe`, `1password.exe`, `bitwarden.exe`) by default.
 - **Dark & Light Themes:** Instant toggle, frameless rounded window (`DwmSetWindowAttribute`), draggable top bar, and system tray integration.
 
 ---
 
-## Performance & Footprint
+## Memo vs Ditto
 
-| Metric | Memo (v0.2.0) |
-| :--- | :--- |
-| **Executable Size** | `~1.5 MB` (single `.exe`, zero external DLLs) |
-| **Idle RAM (Private)** | `~2.4 MB` |
-| **Open UI RAM (Private, Software D2D)** | `~12.3 MB` |
-| **Open Latency** | `< 5 ms` |
+| Capability | Memo (v0.2.0) | Ditto |
+| :--- | :---: | :---: |
+| **Executable Size** | `~1.5 MB` (single `.exe`) | `~14 MB` installed |
+| **Idle Private RAM** | `~2.4 MB` | `~5–8 MB` |
+| **UI Engine** | Modern Two-Pane Direct2D + DirectWrite | Classic Win32 MFC List |
+| **Custom Global & In-App Key Recorder** | ✅ Built-in | ✅ |
+| **Folders & Never-Delete Protection** | ✅ | ✅ |
+| **Multi-Select Merge Paste** | ✅ | ✅ |
+| **Inline Clip Editing (`Ctrl+E`)** | ✅ | ✅ |
+| **Smart Hex Color & JSON Previews** | ✅ | ❌ |
+| **Password Manager Blacklist & Privacy Flags** | ✅ | Partial |
+| **Memory-Safe Core** | ✅ Pure Rust | C++ |
 
 ---
 
@@ -53,17 +86,17 @@
 Download **`Memo-Setup-vX.Y.Z.exe`** from [GitHub Releases](https://github.com/onursercanyilmaz/memo/releases):
 - Installs to `%LOCALAPPDATA%\Memo` (no admin rights required)
 - Creates a **Desktop shortcut** and Start Menu entry
-- Optional **Start with Windows** integration
+- Optional **Start with Windows** integration and clean uninstaller
 
 ### Option 2: Portable Executable
-Download **`memo-windows-x64.exe`** from [GitHub Releases](https://github.com/onursercanyilmaz/memo/releases) and run it directly — no installation needed.
+Download **`memo-windows-x64.exe`** from [GitHub Releases](https://github.com/onursercanyilmaz/memo/releases) and run it directly — zero installation required.
 
 ### Option 3: Install via npm (Node.js)
 ```bash
 npm install -g memo-clipboard
 memo
 ```
-Or run directly without global install:
+Or run directly with `npx`:
 ```bash
 npx memo-clipboard
 ```
@@ -75,9 +108,8 @@ npm run install:windows
 # or directly:
 powershell -ExecutionPolicy Bypass -File scripts/install.ps1
 ```
-This builds (if needed), installs to `%LOCALAPPDATA%\Memo\memo.exe`, and creates a **Memo** shortcut on your Desktop and Start Menu.
 
-### Option 5: Build with Cargo (Pure Rust)
+### Option 5: Build from Source (Pure Rust)
 ```powershell
 cargo test
 cargo build --release
@@ -86,12 +118,12 @@ cargo build --release
 
 ---
 
-## Default Keyboard Shortcuts
+## Keyboard Shortcuts
 
 | Shortcut | Action |
 | :--- | :--- |
 | `Ctrl + Shift + V` | Toggle Memo window *(customizable in `⚙ Settings`)* |
-| `Enter` | Paste selected item (or merge-paste multiple selected items) |
+| `Enter` | Paste selected item (or merge multiple selected items) |
 | `Shift + Enter` | Paste as **plain text** (strips HTML/RTF formatting) |
 | `Ctrl + C` | Copy to clipboard without pasting |
 | `Ctrl + E` | Edit selected text/code clip inline (`Ctrl + S` to save) |
@@ -99,7 +131,34 @@ cargo build --release
 | `Alt + 1..9` | Quick-paste top 9 items |
 | `Ctrl + A` / `Ctrl + V` | Select all / Paste inside search box |
 | `Delete` | Delete selected item |
-| `Esc` | Clear search or hide window |
+| `Esc` | Clear search, cancel edit, or hide window |
+
+---
+
+## Privacy & Security
+
+- **100% Local & Offline:** All clipboard history is stored locally in `%APPDATA%\memo\memo.db` and `%APPDATA%\memo\images\`. Zero telemetry, zero network calls.
+- **OS Privacy Compliance:** Automatically ignores clipboard entries marked with `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, or `CanIncludeInClipboardHistory = 0`.
+- **App Blacklist:** Skips password managers (`keepass.exe`, `keepassxc.exe`, `1password.exe`, `bitwarden.exe`) by default (configurable in `%APPDATA%\memo\settings.json`).
+
+---
+
+## Code Signing
+
+> Free code signing provided by **[SignPath.io](https://signpath.io/)**, certificate by **[SignPath Foundation](https://signpath.org/)**.
+
+Our release pipeline (`.github/workflows/release.yml`) is integrated with SignPath.io so signed release binaries eliminate the Windows SmartScreen *"Unknown Publisher"* warning.
+
+<details>
+<summary>Maintainer setup to activate SignPath.io signing on GitHub Actions</summary>
+
+1. Register the open-source project `onursercanyilmaz/memo` at [SignPath.io](https://about.signpath.io/product/open-source).
+2. Add the following in **GitHub Repository Settings → Secrets and variables → Actions**:
+   - **Secret:** `SIGNPATH_API_TOKEN`
+   - **Variables:** `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` (default: `memo`), `SIGNPATH_SIGNING_POLICY_SLUG` (default: `release-signing`).
+3. Push a new tag (`git tag v0.2.1 && git push --tags`) — signed `Memo-Setup-*.exe` and `memo-windows-x64.exe` will be published automatically.
+
+</details>
 
 ---
 
@@ -116,10 +175,11 @@ memo/
 │   ├── tray.rs        # System tray icon & context menu
 │   └── config.rs      # JSON settings, keybindings, Windows Registry autostart
 ├── assets/            # App icon (memo.ico & memo.png)
+├── docs/              # GitHub Pages landing site
 ├── bin/memo.js        # Node.js CLI wrapper
 ├── installer/memo.iss # Inno Setup Windows installer script (Desktop shortcut + uninstaller)
 ├── scripts/install.ps1# Local PowerShell installer (Desktop + Start Menu shortcuts)
-└── .github/workflows/ # CI & automated GitHub Release builds
+└── .github/workflows/ # CI, GitHub Pages, SignPath.io code signing & Release automation
 ```
 
 ---

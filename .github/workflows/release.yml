@@ -47,15 +47,39 @@ jobs:
           }
           & $iscc installer\memo.iss
 
-      - name: Upload Artifacts
+      - name: Upload Unsigned Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: binaries-windows
           path: dist/*.*
 
+  sign-artifacts:
+    name: Code Sign via SignPath.io
+    needs: build-windows
+    if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+    runs-on: windows-latest
+    steps:
+      - name: Submit signing request to SignPath.io
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'memo' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ needs.build-windows.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist-signed
+
+      - name: Upload Signed Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: binaries-windows-signed
+          path: dist-signed/*.*
+
   publish-release:
     name: Publish GitHub Release & npm
-    needs: build-windows
+    needs: [build-windows, sign-artifacts]
+    if: ${{ !failure() && (needs.build-windows.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -63,7 +87,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Download built binaries
+      - name: Download signed binaries (if available)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: binaries-windows-signed
+          path: dist
+
+      - name: Download unsigned binaries (fallback if SignPath not configured)
+        if: ${{ hashFiles('dist/*.*') == '' }}
         uses: actions/download-artifact@v4
         with:
           name: binaries-windows
