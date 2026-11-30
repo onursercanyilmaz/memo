@@ -14,8 +14,8 @@
   },
   "main": "bin/memo.js",
   "bin": {
-    "memo": "./bin/memo.js",
-    "memo-clipboard": "./bin/memo.js"
+    "memo": "bin/memo.js",
+    "memo-clipboard": "bin/memo.js"
   },
   "files": [
     "bin/**/*",
