@@ -31,21 +31,9 @@
 - **macOS & Linux:** Native GPU-accelerated **egui (`eframe`)** + dedicated background worker (`0%` idle CPU via `NSPasteboard.changeCount()` on macOS, menu bar / system tray integration, and global hotkeys).
 - **Shared Core:** Embedded **SQLite (WAL mode) + FTS5** full-text index with automatic substring fallback, deduplication, and retention protection.
 
-```text
-+-----------------------------------------------------------------------+
-| Search clipboard history...                   [||] [EN/TR] [*] [Gear] |
-| [All] [Pinned] [Text] [Image] [Link] [Files] [Work x] [+ Folder]      |
-+------------------------------------+----------------------------------+
-| [CODE] fn main() { println!... [1] | fn main() {                      |
-|        Code - now                  |     println!("Hello Memo!");     |
-| ---------------------------------- | }                                |
-| [TXT]  #4F8CFF                 [2] |                                  |
-|        Figma - 2m                  | -------------------------------- |
-| ---------------------------------- | Type: CODE | HTML | 38 chars     |
-| [IMG]  Image (1920x1080)       [3] | [Paste] [Plain] [Copy] [Edit]    |
-|        Screenshot - 12m            | [Pin] [Folder v] [Delete]        |
-+------------------------------------+----------------------------------+
-```
+<div align="center">
+  <img src="https://raw.githubusercontent.com/onursercanyilmaz/memo/main/assets/preview.png" alt="Memo Clipboard Manager UI Preview" width="820" />
+</div>
 
 ---
 
