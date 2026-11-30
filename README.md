@@ -116,6 +116,7 @@ The npm package ships **prebuilt native binaries** for `macos-arm64`, `macos-x64
    - Installs per-user to `%LOCALAPPDATA%\Memo` (no administrator rights required).
    - Creates Desktop & Start Menu shortcuts, optional *Start with Windows* entry, and clean uninstaller.
 2. **Portable:** Download **`memo-windows-x64.exe`** (or **`Memo-Portable-<version>.exe`**) and run directly.
+   > **Windows SmartScreen Note:** Windows `.exe` builds are currently unsigned. If Windows shows *"Windows protected your PC"*, click **More info → Run anyway** to proceed.
 3. **PowerShell (from source):**
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts/install.ps1
@@ -235,7 +236,7 @@ memo/
 
 ## Code Signing
 
-> Windows code signing policy is prepared for **[SignPath.io](https://signpath.io/)** (certificate by **[SignPath Foundation](https://signpath.org/)**). Until organization signing credentials are active on a release tag, Windows SmartScreen or macOS Gatekeeper may show a standard prompt for unsigned open-source binaries.
+> macOS releases (`v0.2.2+`) are signed with an Apple **Developer ID Application** certificate and notarized via Apple Notary Service. Windows `.exe` builds are currently unsigned (if SmartScreen appears, choose **More info → Run anyway**).
 
 ---
 

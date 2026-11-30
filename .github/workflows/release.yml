@@ -222,24 +222,31 @@ jobs:
             local ZIP_OUT="dist/Memo-${VER}-${LABEL_ARCH}.zip"
             local DMG_OUT="dist/Memo-${VER}-${LABEL_ARCH}.dmg"
 
-            ditto -c -k --keepParent "${APP_DIR}" "$ZIP_OUT"
-            hdiutil create -volname "Memo" -srcfolder "${APP_DIR}" -ov -format UDZO "$DMG_OUT"
+            if [ "$SIGN_IDENTITY" != "-" ] && [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+              # Notarize & staple Memo.app first so both .zip and .dmg carry an offline-verifiable ticket
+              ditto -c -k --keepParent "${APP_DIR}" "$ZIP_OUT"
+              xcrun notarytool submit "$ZIP_OUT" \
+                --apple-id "$APPLE_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                --team-id "$APPLE_TEAM_ID" \
+                --wait
+              xcrun stapler staple "${APP_DIR}"
+              rm -f "$ZIP_OUT"
+              ditto -c -k --keepParent "${APP_DIR}" "$ZIP_OUT"
 
-            if [ "$SIGN_IDENTITY" != "-" ]; then
+              hdiutil create -volname "Memo" -srcfolder "${APP_DIR}" -ov -format UDZO "$DMG_OUT"
               codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_OUT"
-              if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
-                xcrun notarytool submit "$DMG_OUT" \
-                  --apple-id "$APPLE_ID" \
-                  --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-                  --team-id "$APPLE_TEAM_ID" \
-                  --wait
-                xcrun stapler staple "$DMG_OUT"
-
-                xcrun notarytool submit "$ZIP_OUT" \
-                  --apple-id "$APPLE_ID" \
-                  --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-                  --team-id "$APPLE_TEAM_ID" \
-                  --wait
+              xcrun notarytool submit "$DMG_OUT" \
+                --apple-id "$APPLE_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                --team-id "$APPLE_TEAM_ID" \
+                --wait
+              xcrun stapler staple "$DMG_OUT"
+            else
+              ditto -c -k --keepParent "${APP_DIR}" "$ZIP_OUT"
+              hdiutil create -volname "Memo" -srcfolder "${APP_DIR}" -ov -format UDZO "$DMG_OUT"
+              if [ "$SIGN_IDENTITY" != "-" ]; then
+                codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_OUT"
               fi
             fi
           }
@@ -285,6 +292,8 @@ jobs:
           draft: false
           prerelease: false
           generate_release_notes: true
+          body: |
+            > **Windows SmartScreen Note:** Windows `.exe` builds are currently unsigned, so Windows may show *"Windows protected your PC"*. Click **More info → Run anyway** to run the installer or portable binary.
           fail_on_unmatched_files: false
           files: dist/*
         env:
@@ -294,10 +303,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
-          registry-url: "https://registry.npmjs.org"
 
       - name: Bundle prebuilt binaries & publish to npm
-        continue-on-error: true
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -313,7 +320,8 @@ jobs:
           ls -lh prebuilds/
           npm version "$VER" --no-git-tag-version --allow-same-version
           if [ -n "$NPM_TOKEN" ]; then
-            NODE_AUTH_TOKEN="$NPM_TOKEN" npm publish --provenance --access public --ignore-scripts
+            printf "//registry.npmjs.org/:_authToken=%s\n" "$NPM_TOKEN" > ~/.npmrc
           else
-            npm publish --provenance --access public --ignore-scripts
+            rm -f ~/.npmrc
           fi
+          npm publish --provenance --access public --ignore-scripts
