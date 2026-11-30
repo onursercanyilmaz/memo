@@ -6,7 +6,7 @@ use crate::unix_clipboard::{sha256_hex, start_clipboard_worker, ClipboardCmd, Cl
 use crate::unix_platform::{
     activate_app_and_paste, activate_self_app, frontmost_app_info, hotkey_to_global,
     is_accessibility_trusted, load_tray_icon, load_window_icon, open_accessibility_settings,
-    open_url, write_pasteboard_files, write_pasteboard_rich_text,
+    open_url, write_pasteboard_files, write_pasteboard_image_png, write_pasteboard_rich_text,
 };
 use arboard::Clipboard;
 use eframe::egui;
@@ -778,6 +778,15 @@ impl UnixMemoApp {
         };
         if item.kind == ClipKind::Image {
             if let Some(ref p) = item.image_path {
+                if let Ok(png_bytes) = std::fs::read(p) {
+                    let h_str = sha256_hex(&png_bytes);
+                    let _ = self.cmd_tx.send(ClipboardCmd::IgnoreHash(h_str));
+                    if write_pasteboard_image_png(&png_bytes) {
+                        let _ = self.db.touch_clip(item.id);
+                        self.reload();
+                        return true;
+                    }
+                }
                 if let Ok(img) = image::open(p) {
                     let rgba = img.to_rgba8();
                     let (w, h) = rgba.dimensions();

@@ -5,10 +5,12 @@ use std::process::Command;
 #[cfg(target_os = "macos")]
 mod macos {
     use objc2::rc::autoreleasepool;
+    use objc2::AnyThread;
     use objc2_app_kit::{
-        NSApplicationActivationOptions, NSPasteboard, NSRunningApplication, NSWorkspace,
+        NSApplicationActivationOptions, NSBitmapImageFileType, NSBitmapImageRep, NSImage,
+        NSPasteboard, NSRunningApplication, NSWorkspace,
     };
-    use objc2_foundation::{NSArray, NSString};
+    use objc2_foundation::{NSArray, NSData, NSDictionary, NSString};
 
     #[link(name = "ApplicationServices", kind = "framework")]
     extern "C" {
@@ -53,6 +55,75 @@ mod macos {
                 }
             }
             false
+        })
+    }
+
+    pub fn has_pasteboard_png() -> bool {
+        autoreleasepool(|_| {
+            let pb = NSPasteboard::generalPasteboard();
+            let png_type = NSString::from_str("public.png");
+            pb.dataForType(&png_type).is_some()
+        })
+    }
+
+    pub fn read_pasteboard_image_png() -> Option<(Vec<u8>, u32, u32)> {
+        autoreleasepool(|_| {
+            let pb = NSPasteboard::generalPasteboard();
+
+            // 1. Fast path: macOS screenshots & many apps already put `public.png` directly on NSPasteboard
+            let png_type = NSString::from_str("public.png");
+            if let Some(data) = pb.dataForType(&png_type) {
+                let bytes = data.to_vec();
+                if let Ok(reader) = image::ImageReader::with_format(
+                    std::io::Cursor::new(&bytes),
+                    image::ImageFormat::Png,
+                )
+                .into_dimensions()
+                {
+                    return Some((bytes, reader.0, reader.1));
+                }
+            }
+
+            // 2. Fallback: decode TIFF / JPEG / HEIC / PDF / NSImage natively via AppKit and export PNG
+            let tiff_type = NSString::from_str("public.tiff");
+            let tiff_data = pb.dataForType(&tiff_type).or_else(|| {
+                let img = NSImage::initWithPasteboard(NSImage::alloc(), &pb)?;
+                img.TIFFRepresentation()
+            })?;
+
+            let rep = NSBitmapImageRep::imageRepWithData(&tiff_data)?;
+            let empty_props = NSDictionary::new();
+            let png_data = unsafe {
+                rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &empty_props)
+            }?;
+            let bytes = png_data.to_vec();
+            let (w, h) = image::ImageReader::with_format(
+                std::io::Cursor::new(&bytes),
+                image::ImageFormat::Png,
+            )
+            .into_dimensions()
+            .ok()?;
+            Some((bytes, w, h))
+        })
+    }
+
+    pub fn write_pasteboard_image_png(png_bytes: &[u8]) -> bool {
+        if png_bytes.is_empty() {
+            return false;
+        }
+        autoreleasepool(|_| {
+            let pb = NSPasteboard::generalPasteboard();
+            pb.clearContents();
+            let png_data = NSData::with_bytes(png_bytes);
+            let png_type = NSString::from_str("public.png");
+            let ok_png = pb.setData_forType(Some(&png_data), &png_type);
+            if let Some(rep) = NSBitmapImageRep::imageRepWithData(&png_data) {
+                if let Some(tiff_data) = rep.TIFFRepresentation() {
+                    let tiff_type = NSString::from_str("public.tiff");
+                    let _ = pb.setData_forType(Some(&tiff_data), &tiff_type);
+                }
+            }
+            ok_png
         })
     }
 
@@ -230,6 +301,15 @@ mod macos {
     pub fn is_pasteboard_concealed() -> bool {
         false
     }
+    pub fn has_pasteboard_png() -> bool {
+        false
+    }
+    pub fn read_pasteboard_image_png() -> Option<(Vec<u8>, u32, u32)> {
+        None
+    }
+    pub fn write_pasteboard_image_png(_png_bytes: &[u8]) -> bool {
+        false
+    }
     pub fn read_pasteboard_files() -> Option<Vec<String>> {
         None
     }
@@ -285,9 +365,10 @@ mod macos {
 }
 
 pub use macos::{
-    activate_app_and_paste, activate_self_app, frontmost_app_info, is_accessibility_trusted,
-    is_pasteboard_concealed, open_accessibility_settings, pasteboard_change_count,
-    read_pasteboard_files, read_pasteboard_rich_text, write_pasteboard_files,
+    activate_app_and_paste, activate_self_app, frontmost_app_info, has_pasteboard_png,
+    is_accessibility_trusted, is_pasteboard_concealed, open_accessibility_settings,
+    pasteboard_change_count, read_pasteboard_files, read_pasteboard_image_png,
+    read_pasteboard_rich_text, write_pasteboard_files, write_pasteboard_image_png,
     write_pasteboard_rich_text,
 };
 

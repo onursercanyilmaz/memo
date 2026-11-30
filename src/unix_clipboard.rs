@@ -1,8 +1,8 @@
 use crate::config::{db_path, images_dir, Settings};
 use crate::db::{detect_text_kind, ClipKind, Database, NewClip};
 use crate::unix_platform::{
-    frontmost_app_info, is_pasteboard_concealed, pasteboard_change_count, read_pasteboard_files,
-    read_pasteboard_rich_text,
+    frontmost_app_info, has_pasteboard_png, is_pasteboard_concealed, pasteboard_change_count,
+    read_pasteboard_files, read_pasteboard_image_png, read_pasteboard_rich_text,
 };
 use arboard::Clipboard;
 use eframe::egui;
@@ -124,38 +124,72 @@ fn capture_once(
     last_seen_hash: &mut String,
     ignore_hash: &mut Option<String>,
 ) -> Option<NewClip> {
-    // 1. Check files (macOS Finder)
-    if let Some(files) = read_pasteboard_files() {
-        let joined = files.join("\n");
-        let hash = sha256_hex(format!("files:{}", joined).as_bytes());
-        if ignore_hash.as_deref() == Some(&hash) {
-            *ignore_hash = None;
+    // 1. Check files (Finder copies — skip if pasteboard carries an explicit PNG image like Screenshot.app)
+    if !has_pasteboard_png() {
+        if let Some(files) = read_pasteboard_files() {
+            let joined = files.join("\n");
+            let hash = sha256_hex(format!("files:{}", joined).as_bytes());
+            if ignore_hash.as_deref() == Some(&hash) {
+                *ignore_hash = None;
+                return None;
+            }
+            if hash != *last_seen_hash {
+                *last_seen_hash = hash.clone();
+                let json_paths = serde_json::to_string(&files).ok();
+                return Some(NewClip {
+                    kind: ClipKind::Files,
+                    content_text: joined,
+                    html_data: None,
+                    rtf_data: None,
+                    image_path: None,
+                    image_width: 0,
+                    image_height: 0,
+                    file_paths: json_paths,
+                    source_app: source_app.to_string(),
+                    content_hash: hash,
+                });
+            }
             return None;
         }
-        if hash != *last_seen_hash {
-            *last_seen_hash = hash.clone();
-            let json_paths = serde_json::to_string(&files).ok();
-            return Some(NewClip {
-                kind: ClipKind::Files,
-                content_text: joined,
-                html_data: None,
-                rtf_data: None,
-                image_path: None,
-                image_width: 0,
-                image_height: 0,
-                file_paths: json_paths,
-                source_app: source_app.to_string(),
-                content_hash: hash,
-            });
+    }
+
+    // 2. Check native macOS image (public.png / TIFF / NSImage) before text so screenshots
+    //    that include empty/placeholder text or >15MB raw Retina RGBA are captured reliably
+    if let Some((png_bytes, width, height)) = read_pasteboard_image_png() {
+        if png_bytes.len() <= settings.max_image_bytes {
+            let hash = sha256_hex(&png_bytes);
+            if ignore_hash.as_deref() == Some(&hash) {
+                *ignore_hash = None;
+                return None;
+            }
+            if hash != *last_seen_hash {
+                *last_seen_hash = hash.clone();
+                let img_path = images_dir().join(format!("{}.png", hash));
+                if !img_path.exists() {
+                    let _ = std::fs::write(&img_path, &png_bytes);
+                }
+                return Some(NewClip {
+                    kind: ClipKind::Image,
+                    content_text: format!("Image ({}×{})", width, height),
+                    html_data: None,
+                    rtf_data: None,
+                    image_path: Some(img_path.to_string_lossy().to_string()),
+                    image_width: width as i32,
+                    image_height: height as i32,
+                    file_paths: None,
+                    source_app: source_app.to_string(),
+                    content_hash: hash,
+                });
+            }
         }
         return None;
     }
 
     let cb = clipboard.as_mut()?;
 
-    // 2. Check text
+    // 3. Check text
     if let Ok(text) = cb.get_text() {
-        if !text.is_empty() && text.len() <= settings.max_text_bytes {
+        if !text.trim().is_empty() && text.len() <= settings.max_text_bytes {
             let hash = sha256_hex(format!("text:{}", text).as_bytes());
             if ignore_hash.as_deref() == Some(&hash) {
                 *ignore_hash = None;
@@ -178,51 +212,58 @@ fn capture_once(
                     content_hash: hash,
                 });
             }
+            return None;
         }
-        return None;
     }
 
-    // 3. Check image (PNG encoding happens here on the background thread, never on UI thread)
+    // 4. Cross-platform image fallback (Linux / non-AppKit) — enforce limit on compressed PNG size
     if let Ok(img) = cb.get_image() {
-        if img.bytes.len() <= settings.max_image_bytes {
-            let hash = sha256_hex(&img.bytes);
-            if ignore_hash.as_deref() == Some(&hash) {
-                *ignore_hash = None;
-                return None;
-            }
-            if hash != *last_seen_hash {
-                *last_seen_hash = hash.clone();
-                let img_path = images_dir().join(format!("{}.png", hash));
-                if !img_path.exists() {
-                    if let Some(buf) = ImageBuffer::<Rgba<u8>, Vec<u8>>::from_raw(
-                        img.width as u32,
-                        img.height as u32,
-                        img.bytes.into_owned(),
-                    ) {
-                        if let Ok(f) = File::create(&img_path) {
-                            let w = BufWriter::new(f);
-                            let enc = image::codecs::png::PngEncoder::new(w);
-                            let _ = enc.write_image(
-                                buf.as_raw(),
-                                buf.width(),
-                                buf.height(),
-                                image::ExtendedColorType::Rgba8,
-                            );
+        if img.bytes.len() <= settings.max_image_bytes.saturating_mul(8) {
+            if let Some(buf) = ImageBuffer::<Rgba<u8>, Vec<u8>>::from_raw(
+                img.width as u32,
+                img.height as u32,
+                img.bytes.into_owned(),
+            ) {
+                let mut png_bytes = Vec::new();
+                let enc = image::codecs::png::PngEncoder::new(BufWriter::new(&mut png_bytes));
+                if enc
+                    .write_image(
+                        buf.as_raw(),
+                        buf.width(),
+                        buf.height(),
+                        image::ExtendedColorType::Rgba8,
+                    )
+                    .is_ok()
+                    && png_bytes.len() <= settings.max_image_bytes
+                {
+                    let hash = sha256_hex(&png_bytes);
+                    if ignore_hash.as_deref() == Some(&hash) {
+                        *ignore_hash = None;
+                        return None;
+                    }
+                    if hash != *last_seen_hash {
+                        *last_seen_hash = hash.clone();
+                        let img_path = images_dir().join(format!("{}.png", hash));
+                        if !img_path.exists() {
+                            if let Ok(f) = File::create(&img_path) {
+                                use std::io::Write;
+                                let _ = BufWriter::new(f).write_all(&png_bytes);
+                            }
                         }
+                        return Some(NewClip {
+                            kind: ClipKind::Image,
+                            content_text: format!("Image ({}×{})", img.width, img.height),
+                            html_data: None,
+                            rtf_data: None,
+                            image_path: Some(img_path.to_string_lossy().to_string()),
+                            image_width: img.width as i32,
+                            image_height: img.height as i32,
+                            file_paths: None,
+                            source_app: source_app.to_string(),
+                            content_hash: hash,
+                        });
                     }
                 }
-                return Some(NewClip {
-                    kind: ClipKind::Image,
-                    content_text: format!("Image ({}×{})", img.width, img.height),
-                    html_data: None,
-                    rtf_data: None,
-                    image_path: Some(img_path.to_string_lossy().to_string()),
-                    image_width: img.width as i32,
-                    image_height: img.height as i32,
-                    file_paths: None,
-                    source_app: source_app.to_string(),
-                    content_hash: hash,
-                });
             }
         }
     }
