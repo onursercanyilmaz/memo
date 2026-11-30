@@ -1,0 +1,13 @@
+# Exclude Rust sources, build outputs, docs, and CI from npm package
+target/
+dist/
+.github/
+docs/
+installer/
+examples/
+src/
+build.rs
+Cargo.toml
+Cargo.lock
+memo.manifest
+*.log

@@ -4,8 +4,10 @@
   <p><strong>Ultra-lightweight, blazing-fast Windows clipboard manager built with pure Rust &amp; Direct2D.</strong></p>
 
   <p>
-    <a href="https://github.com/OWNER/memo/releases"><img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?style=flat-square&logo=windows" alt="Windows" /></a>
+    <a href="https://onursercanyilmaz.github.io/memo/"><img src="https://img.shields.io/badge/website-GitHub%20Pages-4F8CFF?style=flat-square" alt="Website" /></a>
+    <a href="https://github.com/onursercanyilmaz/memo/releases"><img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?style=flat-square&logo=windows" alt="Windows" /></a>
     <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/rust-1.80%2B-orange?style=flat-square&logo=rust" alt="Rust" /></a>
+    <a href="https://www.npmjs.com/package/memo-clipboard"><img src="https://img.shields.io/badge/npm-memo--clipboard-CB3837?style=flat-square&logo=npm" alt="npm" /></a>
     <img src="https://img.shields.io/badge/binary-~1.5%20MB-brightgreen?style=flat-square" alt="Binary Size" />
     <img src="https://img.shields.io/badge/idle%20RAM-~2.4%20MB-blue?style=flat-square" alt="Idle RAM" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square" alt="License" /></a>
@@ -48,29 +50,32 @@
 ## Installation
 
 ### Option 1: Windows Installer (Recommended)
-Download **`Memo-Setup-vX.Y.Z.exe`** from [GitHub Releases](https://github.com/OWNER/memo/releases):
+Download **`Memo-Setup-vX.Y.Z.exe`** from [GitHub Releases](https://github.com/onursercanyilmaz/memo/releases):
 - Installs to `%LOCALAPPDATA%\Memo` (no admin rights required)
 - Creates a **Desktop shortcut** and Start Menu entry
 - Optional **Start with Windows** integration
 
 ### Option 2: Portable Executable
-Download **`memo-windows-x64.exe`** from [GitHub Releases](https://github.com/OWNER/memo/releases) and run it directly — no installation needed.
+Download **`memo-windows-x64.exe`** from [GitHub Releases](https://github.com/onursercanyilmaz/memo/releases) and run it directly — no installation needed.
 
-### Option 3: One-Click Local Install (from source)
+### Option 3: Install via npm (Node.js)
+```bash
+npm install -g memo-clipboard
+memo
+```
+Or run directly without global install:
+```bash
+npx memo-clipboard
+```
+*(Automatically downloads the latest Windows release binary on first run if not already installed.)*
+
+### Option 4: One-Click Local Install (from source)
 ```powershell
 npm run install:windows
 # or directly:
 powershell -ExecutionPolicy Bypass -File scripts/install.ps1
 ```
 This builds (if needed), installs to `%LOCALAPPDATA%\Memo\memo.exe`, and creates a **Memo** shortcut on your Desktop and Start Menu.
-
-### Option 4: Node.js CLI / npm
-```bash
-npm install
-npm test
-npm run build
-npm start
-```
 
 ### Option 5: Build with Cargo (Pure Rust)
 ```powershell

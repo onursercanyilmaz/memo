@@ -2,7 +2,7 @@
 #define MyAppName "Memo"
 #define MyAppVersion "0.2.0"
 #define MyAppPublisher "Memo Contributors"
-#define MyAppURL "https://github.com/OWNER/memo"
+#define MyAppURL "https://github.com/onursercanyilmaz/memo"
 #define MyAppExeName "memo.exe"
 
 [Setup]

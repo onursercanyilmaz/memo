@@ -6,6 +6,14 @@
   "bin": {
     "memo": "bin/memo.js"
   },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/onursercanyilmaz/memo.git"
+  },
+  "homepage": "https://onursercanyilmaz.github.io/memo/",
+  "bugs": {
+    "url": "https://github.com/onursercanyilmaz/memo/issues"
+  },
   "scripts": {
     "start": "node bin/memo.js",
     "build": "cargo build --release",
@@ -21,6 +29,7 @@
     "ditto-alternative",
     "productivity"
   ],
+  "author": "Onur Sercan Yilmaz",
   "license": "MIT",
   "engines": {
     "node": ">=18.0.0"
