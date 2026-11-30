@@ -1,5 +1,6 @@
 fn main() {
-    if std::env::var_os("CARGO_CFG_WINDOWS").is_some() {
+    #[cfg(windows)]
+    {
         let mut res = winres::WindowsResource::new();
         res.set_manifest_file("memo.manifest");
         res.set_icon("assets/memo.ico");
