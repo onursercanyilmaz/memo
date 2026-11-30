@@ -184,29 +184,31 @@
     <section id="download">
       <div class="container">
         <h2 class="section-title" data-i18n="dl.title">Install Memo</h2>
-        <p class="section-sub" data-i18n="dl.sub">Download for Windows, macOS, Linux, or run via npm CLI.</p>
+        <p class="section-sub" data-i18n="dl.sub">Download for Windows, macOS, Linux, or install via npm CLI.</p>
         <div class="grid-3">
           <div class="card">
-            <h3>Windows Installer</h3>
-            <p data-i18n="dl.inst">Includes Desktop shortcut, Start Menu entry, and optional Windows autostart.</p>
-            <div class="code-wrap">
-              <pre>Memo-Setup-v0.2.0.exe</pre>
+            <h3>🪟 Windows</h3>
+            <p data-i18n="dl.inst">Installer (with Desktop shortcut &amp; autostart) or single portable .exe.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+              <a href="https://github.com/onursercanyilmaz/memo/releases/latest/download/Memo-Setup-v0.2.0.exe" class="btn btn-primary btn-sm">Setup (.exe)</a>
+              <a href="https://github.com/onursercanyilmaz/memo/releases/latest/download/memo-windows-x64.exe" class="btn btn-secondary btn-sm">Portable (.exe)</a>
             </div>
           </div>
           <div class="card">
-            <h3>npm / Node.js CLI</h3>
+            <h3>🍎 macOS &amp; 🐧 Linux</h3>
+            <p data-i18n="dl.unix">Native binaries built with Rust + egui + arboard.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+              <a href="https://github.com/onursercanyilmaz/memo/releases/latest/download/memo-macos-arm64" class="btn btn-primary btn-sm">macOS (arm64)</a>
+              <a href="https://github.com/onursercanyilmaz/memo/releases/latest/download/memo-linux-x64" class="btn btn-secondary btn-sm">Linux (x64)</a>
+            </div>
+          </div>
+          <div class="card">
+            <h3>📦 npm / Node.js CLI</h3>
             <p data-i18n="dl.npm">Auto-downloads the matching Windows, macOS, or Linux release binary.</p>
             <div class="code-wrap">
-              <pre>npx memo-clipboard</pre>
-              <button class="copy-btn" data-copy="npx memo-clipboard">Copy</button>
-            </div>
-          </div>
-          <div class="card">
-            <h3>Build from Source</h3>
-            <p data-i18n="dl.src">Pure Rust toolchain — zero WebView or Electron runtime.</p>
-            <div class="code-wrap">
-              <pre>cargo test && cargo build --release</pre>
-              <button class="copy-btn" data-copy="cargo test && cargo build --release">Copy</button>
+              <pre>npm install -g memo-clipboard
+npx memo-clipboard</pre>
+              <button class="copy-btn" data-copy="npm install -g memo-clipboard">Copy</button>
             </div>
           </div>
         </div>
