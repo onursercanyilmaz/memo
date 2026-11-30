@@ -1,0 +1,27 @@
+# Rust build outputs
+/target/
+**/*.rs.bk
+*.pdb
+
+# Local databases & user data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+settings.json
+
+# Windows / IDE / OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+*.log
+*.tmp
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Environment & secrets
+.env
+.env.*

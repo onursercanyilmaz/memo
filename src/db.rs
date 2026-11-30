@@ -1,0 +1,693 @@
+use rusqlite::{params, Connection, Result as SqlResult};
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipKind {
+    Text,
+    Link,
+    Code,
+    Image,
+    Files,
+}
+
+impl ClipKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ClipKind::Text => "text",
+            ClipKind::Link => "link",
+            ClipKind::Code => "code",
+            ClipKind::Image => "image",
+            ClipKind::Files => "files",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "link" => ClipKind::Link,
+            "code" => ClipKind::Code,
+            "image" => ClipKind::Image,
+            "files" => ClipKind::Files,
+            _ => ClipKind::Text,
+        }
+    }
+
+    pub fn badge_label(&self) -> &'static str {
+        match self {
+            ClipKind::Text => "TXT",
+            ClipKind::Link => "URL",
+            ClipKind::Code => "KOD",
+            ClipKind::Image => "IMG",
+            ClipKind::Files => "DOSYA",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct Folder {
+    pub id: i64,
+    pub name: String,
+    pub color: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct ClipItem {
+    pub id: i64,
+    pub kind: ClipKind,
+    pub content_text: String,
+    pub preview_line: String,
+    pub html_data: Option<String>,
+    pub rtf_data: Option<String>,
+    pub image_path: Option<String>,
+    pub image_width: i32,
+    pub image_height: i32,
+    pub file_paths: Option<String>,
+    pub source_app: String,
+    pub content_hash: String,
+    pub pinned: bool,
+    pub folder_id: Option<i64>,
+    pub use_count: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterTab {
+    All,
+    Pinned,
+    Text,
+    Image,
+    Link,
+    Files,
+    Folder(i64),
+}
+
+pub struct NewClip {
+    pub kind: ClipKind,
+    pub content_text: String,
+    pub html_data: Option<String>,
+    pub rtf_data: Option<String>,
+    pub image_path: Option<String>,
+    pub image_width: i32,
+    pub image_height: i32,
+    pub file_paths: Option<String>,
+    pub source_app: String,
+    pub content_hash: String,
+}
+
+pub struct Database {
+    conn: Connection,
+}
+
+pub fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub fn detect_text_kind(text: &str) -> ClipKind {
+    let trimmed = text.trim();
+    if !trimmed.contains('\n')
+        && (trimmed.starts_with("http://") || trimmed.starts_with("https://"))
+        && !trimmed.contains(' ')
+    {
+        return ClipKind::Link;
+    }
+    let code_signals = [
+        "fn ", "let ", "const ", "function ", "class ", "import ", "export ", "def ", "return ",
+        "SELECT ", "INSERT ", "UPDATE ", "CREATE TABLE", "=>", "->", "::", "pub ", "#include",
+    ];
+    let has_braces = trimmed.contains('{') && trimmed.contains('}');
+    let multi_line = trimmed.lines().count() >= 2;
+    if (multi_line && has_braces) || code_signals.iter().any(|sig| trimmed.contains(sig)) {
+        return ClipKind::Code;
+    }
+    ClipKind::Text
+}
+
+pub fn make_preview_line(text: &str, max_chars: usize) -> String {
+    let single: String = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut out = String::new();
+    for (i, ch) in single.chars().enumerate() {
+        if i >= max_chars {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    if out.is_empty() {
+        "(boş)".to_string()
+    } else {
+        out
+    }
+}
+
+impl Database {
+    pub fn open(path: &Path) -> SqlResult<Self> {
+        let conn = Connection::open(path)?;
+        conn.execute_batch(
+            "
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA foreign_keys = ON;
+            PRAGMA cache_size = -2000;
+            PRAGMA temp_store = MEMORY;
+            ",
+        )?;
+        let db = Self { conn };
+        db.init_schema()?;
+        Ok(db)
+    }
+
+    #[cfg(test)]
+    pub fn open_in_memory() -> SqlResult<Self> {
+        let conn = Connection::open_in_memory()?;
+        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        let db = Self { conn };
+        db.init_schema()?;
+        Ok(db)
+    }
+
+    fn init_schema(&self) -> SqlResult<()> {
+        self.conn.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS folders (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                name        TEXT NOT NULL UNIQUE,
+                color       TEXT NOT NULL DEFAULT '#4F8CFF',
+                created_at  INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS clips (
+                id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind          TEXT NOT NULL,
+                content_text  TEXT NOT NULL,
+                preview_line  TEXT NOT NULL,
+                html_data     TEXT,
+                rtf_data      TEXT,
+                image_path    TEXT,
+                image_width   INTEGER NOT NULL DEFAULT 0,
+                image_height  INTEGER NOT NULL DEFAULT 0,
+                file_paths    TEXT,
+                source_app    TEXT NOT NULL DEFAULT '',
+                content_hash  TEXT NOT NULL,
+                pinned        INTEGER NOT NULL DEFAULT 0,
+                folder_id     INTEGER REFERENCES folders(id) ON DELETE SET NULL,
+                use_count     INTEGER NOT NULL DEFAULT 1,
+                created_at    INTEGER NOT NULL,
+                updated_at    INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_clips_sort ON clips(pinned DESC, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_clips_hash ON clips(content_hash);
+            CREATE INDEX IF NOT EXISTS idx_clips_kind ON clips(kind);
+            CREATE INDEX IF NOT EXISTS idx_clips_folder ON clips(folder_id);
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS clips_fts USING fts5(
+                content_text,
+                source_app,
+                content='clips',
+                content_rowid='id'
+            );
+
+            CREATE TRIGGER IF NOT EXISTS clips_ai AFTER INSERT ON clips BEGIN
+                INSERT INTO clips_fts(rowid, content_text, source_app)
+                VALUES (new.id, new.content_text, new.source_app);
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS clips_ad AFTER DELETE ON clips BEGIN
+                INSERT INTO clips_fts(clips_fts, rowid, content_text, source_app)
+                VALUES ('delete', old.id, old.content_text, old.source_app);
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS clips_au AFTER UPDATE ON clips BEGIN
+                INSERT INTO clips_fts(clips_fts, rowid, content_text, source_app)
+                VALUES ('delete', old.id, old.content_text, old.source_app);
+                INSERT INTO clips_fts(rowid, content_text, source_app)
+                VALUES (new.id, new.content_text, new.source_app);
+            END;
+            ",
+        )
+    }
+
+    pub fn upsert_clip(&self, clip: NewClip) -> SqlResult<i64> {
+        let now = now_unix();
+        let existing: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM clips WHERE content_hash = ?1 LIMIT 1",
+                params![clip.content_hash],
+                |r| r.get(0),
+            )
+            .ok();
+
+        if let Some(id) = existing {
+            self.conn.execute(
+                "UPDATE clips SET updated_at = ?1, use_count = use_count + 1, source_app = ?2 WHERE id = ?3",
+                params![now, clip.source_app, id],
+            )?;
+            return Ok(id);
+        }
+
+        let preview = make_preview_line(&clip.content_text, 120);
+        self.conn.execute(
+            "INSERT INTO clips (
+                kind, content_text, preview_line, html_data, rtf_data,
+                image_path, image_width, image_height, file_paths,
+                source_app, content_hash, pinned, folder_id, use_count,
+                created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, NULL, 1, ?12, ?12)",
+            params![
+                clip.kind.as_str(),
+                clip.content_text,
+                preview,
+                clip.html_data,
+                clip.rtf_data,
+                clip.image_path,
+                clip.image_width,
+                clip.image_height,
+                clip.file_paths,
+                clip.source_app,
+                clip.content_hash,
+                now
+            ],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn query_clips(
+        &self,
+        search: &str,
+        tab: FilterTab,
+        limit: usize,
+        offset: usize,
+    ) -> SqlResult<Vec<ClipItem>> {
+        let trimmed = search.trim();
+        let mut where_clauses: Vec<String> = Vec::new();
+        let mut bind_values: Vec<rusqlite::types::Value> = Vec::new();
+
+        match tab {
+            FilterTab::All => {}
+            FilterTab::Pinned => where_clauses.push("c.pinned = 1".to_string()),
+            FilterTab::Text => {
+                where_clauses.push("(c.kind = 'text' OR c.kind = 'code')".to_string())
+            }
+            FilterTab::Image => where_clauses.push("c.kind = 'image'".to_string()),
+            FilterTab::Link => where_clauses.push("c.kind = 'link'".to_string()),
+            FilterTab::Files => where_clauses.push("c.kind = 'files'".to_string()),
+            FilterTab::Folder(fid) => {
+                where_clauses.push("c.folder_id = ?".to_string());
+                bind_values.push(fid.into());
+            }
+        }
+
+        if !trimmed.is_empty() {
+            let like_pattern = format!("%{}%", trimmed);
+            where_clauses.push("(c.content_text LIKE ? OR c.source_app LIKE ?)".to_string());
+            bind_values.push(like_pattern.clone().into());
+            bind_values.push(like_pattern.into());
+        }
+
+        let where_sql = if where_clauses.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", where_clauses.join(" AND "))
+        };
+
+        let sql = format!(
+            "SELECT c.id, c.kind, c.content_text, c.preview_line, c.html_data, c.rtf_data,
+                    c.image_path, c.image_width, c.image_height, c.file_paths,
+                    c.source_app, c.content_hash, c.pinned, c.folder_id,
+                    c.use_count, c.created_at, c.updated_at
+             FROM clips c
+             {}
+             ORDER BY c.pinned DESC, c.updated_at DESC
+             LIMIT ? OFFSET ?",
+            where_sql
+        );
+
+        bind_values.push((limit as i64).into());
+        bind_values.push((offset as i64).into());
+
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(bind_values), |row| {
+            let kind_str: String = row.get(1)?;
+            let pinned_int: i64 = row.get(12)?;
+            Ok(ClipItem {
+                id: row.get(0)?,
+                kind: ClipKind::from_str(&kind_str),
+                content_text: row.get(2)?,
+                preview_line: row.get(3)?,
+                html_data: row.get(4)?,
+                rtf_data: row.get(5)?,
+                image_path: row.get(6)?,
+                image_width: row.get(7)?,
+                image_height: row.get(8)?,
+                file_paths: row.get(9)?,
+                source_app: row.get(10)?,
+                content_hash: row.get(11)?,
+                pinned: pinned_int != 0,
+                folder_id: row.get(13)?,
+                use_count: row.get(14)?,
+                created_at: row.get(15)?,
+                updated_at: row.get(16)?,
+            })
+        })?;
+
+        let mut items = Vec::new();
+        for r in rows {
+            items.push(r?);
+        }
+        Ok(items)
+    }
+
+    pub fn toggle_pin(&self, id: i64) -> SqlResult<bool> {
+        self.conn.execute(
+            "UPDATE clips SET pinned = CASE WHEN pinned = 0 THEN 1 ELSE 0 END WHERE id = ?1",
+            params![id],
+        )?;
+        let pinned: i64 = self.conn.query_row(
+            "SELECT pinned FROM clips WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )?;
+        Ok(pinned != 0)
+    }
+
+    pub fn set_clip_folder(&self, id: i64, folder_id: Option<i64>) -> SqlResult<()> {
+        self.conn.execute(
+            "UPDATE clips SET folder_id = ?1 WHERE id = ?2",
+            params![folder_id, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_clip(&self, id: i64) -> SqlResult<()> {
+        let img: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT image_path FROM clips WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten();
+        self.conn
+            .execute("DELETE FROM clips WHERE id = ?1", params![id])?;
+        if let Some(p) = img {
+            let _ = fs::remove_file(p);
+        }
+        Ok(())
+    }
+
+    pub fn clear_unpinned(&self) -> SqlResult<usize> {
+        let count = self.conn.execute(
+            "DELETE FROM clips WHERE pinned = 0 AND folder_id IS NULL",
+            [],
+        )?;
+        Ok(count)
+    }
+
+    pub fn touch_clip(&self, id: i64) -> SqlResult<()> {
+        let now = now_unix();
+        self.conn.execute(
+            "UPDATE clips SET updated_at = ?1, use_count = use_count + 1 WHERE id = ?2",
+            params![now, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_folders(&self) -> SqlResult<Vec<Folder>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name, color, created_at FROM folders ORDER BY name ASC")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Folder {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                color: r.get(2)?,
+                created_at: r.get(3)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn create_folder(&self, name: &str, color: &str) -> SqlResult<i64> {
+        let now = now_unix();
+        self.conn.execute(
+            "INSERT INTO folders (name, color, created_at) VALUES (?1, ?2, ?3)",
+            params![name.trim(), color, now],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn delete_folder(&self, id: i64) -> SqlResult<()> {
+        self.conn
+            .execute("DELETE FROM folders WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Retention cleanup: NEVER deletes pinned items or items assigned to a folder.
+    pub fn enforce_retention(
+        &self,
+        max_items: usize,
+        retention_days: u32,
+        images_dir: Option<&Path>,
+    ) -> SqlResult<usize> {
+        let mut deleted = 0usize;
+        if retention_days > 0 {
+            let cutoff = now_unix() - (retention_days as i64) * 86_400;
+            deleted += self.conn.execute(
+                "DELETE FROM clips WHERE pinned = 0 AND folder_id IS NULL AND updated_at < ?1",
+                params![cutoff],
+            )?;
+        }
+
+        let ungrouped_count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM clips WHERE pinned = 0 AND folder_id IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+
+        if ungrouped_count as usize > max_items {
+            let excess = ungrouped_count as usize - max_items;
+            deleted += self.conn.execute(
+                "DELETE FROM clips WHERE id IN (
+                    SELECT id FROM clips
+                    WHERE pinned = 0 AND folder_id IS NULL
+                    ORDER BY updated_at ASC
+                    LIMIT ?1
+                )",
+                params![excess as i64],
+            )?;
+        }
+
+        if deleted > 0 {
+            if let Some(dir) = images_dir {
+                self.cleanup_orphan_images(dir);
+            }
+        }
+        Ok(deleted)
+    }
+
+    fn cleanup_orphan_images(&self, images_dir: &Path) {
+        let mut live_paths = HashSet::new();
+        if let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT image_path FROM clips WHERE image_path IS NOT NULL")
+        {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for p in rows.flatten() {
+                    live_paths.insert(p);
+                }
+            }
+        }
+
+        if let Ok(entries) = fs::read_dir(images_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    let s = p.to_string_lossy().to_string();
+                    if !live_paths.contains(&s) {
+                        let _ = fs::remove_file(p);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn stats(&self) -> (usize, usize) {
+        let total: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM clips", [], |r| r.get(0))
+            .unwrap_or(0);
+        let pinned: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM clips WHERE pinned = 1", [], |r| {
+                r.get(0)
+            })
+            .unwrap_or(0);
+        (total as usize, pinned as usize)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_dedup_and_retention_protects_pinned_and_folders() {
+        let db = Database::open_in_memory().unwrap();
+        let fid = db.create_folder("İş", "#4F8CFF").unwrap();
+
+        let id1 = db
+            .upsert_clip(NewClip {
+                kind: ClipKind::Text,
+                content_text: "hello world".into(),
+                html_data: None,
+                rtf_data: None,
+                image_path: None,
+                image_width: 0,
+                image_height: 0,
+                file_paths: None,
+                source_app: "notepad.exe".into(),
+                content_hash: "h1".into(),
+            })
+            .unwrap();
+
+        let id1_dup = db
+            .upsert_clip(NewClip {
+                kind: ClipKind::Text,
+                content_text: "hello world".into(),
+                html_data: None,
+                rtf_data: None,
+                image_path: None,
+                image_width: 0,
+                image_height: 0,
+                file_paths: None,
+                source_app: "code.exe".into(),
+                content_hash: "h1".into(),
+            })
+            .unwrap();
+        assert_eq!(id1, id1_dup);
+        assert!(db.toggle_pin(id1).unwrap());
+
+        let id2 = db
+            .upsert_clip(NewClip {
+                kind: ClipKind::Text,
+                content_text: "in folder".into(),
+                html_data: None,
+                rtf_data: None,
+                image_path: None,
+                image_width: 0,
+                image_height: 0,
+                file_paths: None,
+                source_app: "chrome.exe".into(),
+                content_hash: "h2".into(),
+            })
+            .unwrap();
+        db.set_clip_folder(id2, Some(fid)).unwrap();
+
+        for i in 0..5 {
+            db.upsert_clip(NewClip {
+                kind: ClipKind::Text,
+                content_text: format!("temp {}", i),
+                html_data: None,
+                rtf_data: None,
+                image_path: None,
+                image_width: 0,
+                image_height: 0,
+                file_paths: None,
+                source_app: "app.exe".into(),
+                content_hash: format!("htemp{}", i),
+            })
+            .unwrap();
+        }
+
+        db.enforce_retention(2, 0, None).unwrap();
+        let all = db.query_clips("", FilterTab::All, 50, 0).unwrap();
+        assert_eq!(all.len(), 4);
+        assert!(all.iter().any(|c| c.id == id1 && c.pinned));
+        assert!(all.iter().any(|c| c.id == id2 && c.folder_id == Some(fid)));
+    }
+
+    #[test]
+    fn test_turkish_search_filters_and_folder_delete() {
+        let db = Database::open_in_memory().unwrap();
+        let fid = db.create_folder("Şablonlar", "#4F8CFF").unwrap();
+
+        let id_tr = db
+            .upsert_clip(NewClip {
+                kind: ClipKind::Text,
+                content_text: "Türkçe karakter testi: ğüşıöç İĞÜŞÖÇ".into(),
+                html_data: None,
+                rtf_data: None,
+                image_path: None,
+                image_width: 0,
+                image_height: 0,
+                file_paths: None,
+                source_app: "notepad.exe".into(),
+                content_hash: "tr1".into(),
+            })
+            .unwrap();
+        db.set_clip_folder(id_tr, Some(fid)).unwrap();
+
+        let _id_link = db
+            .upsert_clip(NewClip {
+                kind: ClipKind::Link,
+                content_text: "https://www.rust-lang.org".into(),
+                html_data: None,
+                rtf_data: None,
+                image_path: None,
+                image_width: 0,
+                image_height: 0,
+                file_paths: None,
+                source_app: "chrome.exe".into(),
+                content_hash: "lnk1".into(),
+            })
+            .unwrap();
+
+        let found_tr = db.query_clips("ğüşıöç", FilterTab::All, 20, 0).unwrap();
+        assert_eq!(found_tr.len(), 1);
+        assert_eq!(found_tr[0].id, id_tr);
+
+        let folder_items = db.query_clips("", FilterTab::Folder(fid), 20, 0).unwrap();
+        assert_eq!(folder_items.len(), 1);
+
+        let links = db.query_clips("", FilterTab::Link, 20, 0).unwrap();
+        assert_eq!(links.len(), 1);
+
+        // Deleting folder sets folder_id = NULL rather than deleting clip
+        db.delete_folder(fid).unwrap();
+        let all = db.query_clips("", FilterTab::All, 20, 0).unwrap();
+        assert_eq!(all.len(), 2);
+        assert!(all.iter().all(|c| c.folder_id.is_none()));
+
+        let (total, pinned) = db.stats();
+        assert_eq!(total, 2);
+        assert_eq!(pinned, 0);
+    }
+
+    #[test]
+    fn test_detect_text_kind_and_preview() {
+        assert_eq!(detect_text_kind("https://example.com/test"), ClipKind::Link);
+        assert_eq!(detect_text_kind("fn main() {\n    println!(\"hi\");\n}"), ClipKind::Code);
+        assert_eq!(detect_text_kind("Merhaba dünya"), ClipKind::Text);
+        assert_eq!(make_preview_line("  satır 1 \n  satır 2  ", 50), "satır 1 satır 2");
+    }
+}

@@ -1,0 +1,440 @@
+#![windows_subsystem = "windows"]
+
+mod clipboard;
+mod config;
+mod db;
+mod paste;
+mod tray;
+mod ui;
+
+use clipboard::capture_clipboard;
+use config::{db_path, images_dir, Settings};
+use db::Database;
+use paste::{
+    capture_previous_foreground, register_global_hotkeys, unregister_global_hotkeys,
+    HOTKEY_TOGGLE_PAUSE, HOTKEY_TOGGLE_WINDOW,
+};
+use std::cell::RefCell;
+use tray::{
+    TrayIcon, IDM_CLEAR, IDM_EXIT, IDM_OPEN, IDM_PAUSE, IDM_SETTINGS, WM_TRAYICON,
+};
+use ui::{AppState, WIN_HEIGHT, WIN_WIDTH};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, LoadIconW,
+    PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetForegroundWindow,
+    SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, HTCAPTION, HWND_TOPMOST, MSG,
+    SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR,
+    WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT,
+    WM_RBUTTONUP, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+};
+
+const WM_HIDE_WINDOW: u32 = WM_APP + 2;
+
+thread_local! {
+    static APP: RefCell<Option<AppState>> = const { RefCell::new(None) };
+    static TRAY: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
+}
+
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+unsafe fn apply_show_window(hwnd: HWND, x: i32, y: i32) {
+    let _ = SetWindowPos(
+        hwnd,
+        HWND_TOPMOST,
+        x,
+        y,
+        WIN_WIDTH,
+        WIN_HEIGHT,
+        SWP_SHOWWINDOW,
+    );
+    let _ = ShowWindow(hwnd, SW_SHOW);
+    let _ = SetForegroundWindow(hwnd);
+    let _ = InvalidateRect(hwnd, None, false);
+}
+
+fn toggle_window(hwnd: HWND) {
+    enum Action {
+        None,
+        Hide,
+        Show(i32, i32),
+    }
+    let act = APP.with(|cell| {
+        if let Ok(mut guard) = cell.try_borrow_mut() {
+            if let Some(ref mut app) = *guard {
+                if app.visible {
+                    app.prepare_hide();
+                    return Action::Hide;
+                } else {
+                    let prev = capture_previous_foreground(hwnd);
+                    let (x, y) = app.prepare_show(prev);
+                    return Action::Show(x, y);
+                }
+            }
+        }
+        Action::None
+    });
+    unsafe {
+        match act {
+            Action::Hide => {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            Action::Show(x, y) => apply_show_window(hwnd, x, y),
+            Action::None => {}
+        }
+    }
+}
+
+fn open_window(hwnd: HWND, open_settings: bool) {
+    let pos = APP.with(|cell| {
+        if let Ok(mut guard) = cell.try_borrow_mut() {
+            if let Some(ref mut app) = *guard {
+                let prev = if app.visible {
+                    app.prev_foreground
+                } else {
+                    capture_previous_foreground(hwnd)
+                };
+                let (x, y) = app.prepare_show(prev);
+                if open_settings {
+                    app.show_settings = true;
+                }
+                return Some((x, y));
+            }
+        }
+        None
+    });
+    if let Some((x, y)) = pos {
+        unsafe { apply_show_window(hwnd, x, y) };
+    }
+}
+
+fn toggle_pause() {
+    let paused = APP.with(|cell| {
+        if let Some(ref mut app) = *cell.borrow_mut() {
+            app.settings.paused = !app.settings.paused;
+            let _ = app.settings.save();
+            app.invalidate();
+            app.settings.paused
+        } else {
+            false
+        }
+    });
+    TRAY.with(|t| {
+        if let Some(ref mut tray) = *t.borrow_mut() {
+            tray.update_state(paused);
+        }
+    });
+}
+
+fn get_xy(lparam: LPARAM) -> (f32, f32) {
+    let x = (lparam.0 & 0xFFFF) as i16 as f32;
+    let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+    (x, y)
+}
+
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_CREATE => {
+            let _ = AddClipboardFormatListener(hwnd);
+            let settings = Settings::load();
+            let db = Database::open(&db_path()).expect("SQLite veritabanı açılamadı");
+            let _ = db.enforce_retention(
+                settings.max_items,
+                settings.retention_days,
+                Some(&images_dir()),
+            );
+            let _ = register_global_hotkeys(hwnd, &settings.keybindings);
+            let paused = settings.paused;
+            APP.with(|cell| {
+                *cell.borrow_mut() = Some(AppState::new(hwnd, db, settings));
+            });
+            TRAY.with(|t| {
+                *t.borrow_mut() = Some(TrayIcon::new(hwnd, paused));
+            });
+            LRESULT(0)
+        }
+        WM_CLIPBOARDUPDATE => {
+            APP.with(|cell| {
+                if let Some(ref mut app) = *cell.borrow_mut() {
+                    if let Some(new_clip) = capture_clipboard(hwnd, &app.settings) {
+                        if app.db.upsert_clip(new_clip).is_ok() {
+                            let _ = app.db.enforce_retention(
+                                app.settings.max_items,
+                                app.settings.retention_days,
+                                Some(&images_dir()),
+                            );
+                            if app.visible {
+                                app.reload_data();
+                                app.invalidate();
+                            }
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            match wparam.0 as i32 {
+                HOTKEY_TOGGLE_WINDOW => toggle_window(hwnd),
+                HOTKEY_TOGGLE_PAUSE => toggle_pause(),
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_TRAYICON => {
+            let ev = lparam.0 as u32;
+            if ev == WM_LBUTTONDBLCLK || ev == WM_LBUTTONDOWN {
+                toggle_window(hwnd);
+            } else if ev == WM_RBUTTONUP {
+                let paused = APP.with(|c| {
+                    c.borrow()
+                        .as_ref()
+                        .map(|a| a.settings.paused)
+                        .unwrap_or(false)
+                });
+                TRAY.with(|t| {
+                    if let Some(ref tray) = *t.borrow() {
+                        tray.show_context_menu(paused);
+                    }
+                });
+            }
+            LRESULT(0)
+        }
+        WM_COMMAND => {
+            let cmd = wparam.0 & 0xFFFF;
+            match cmd {
+                IDM_OPEN => open_window(hwnd, false),
+                IDM_PAUSE => toggle_pause(),
+                IDM_SETTINGS => open_window(hwnd, true),
+                IDM_CLEAR => {
+                    APP.with(|cell| {
+                        if let Some(ref mut app) = *cell.borrow_mut() {
+                            let _ = app.db.clear_unpinned();
+                            app.reload_data();
+                            app.invalidate();
+                        }
+                    });
+                }
+                IDM_EXIT => {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_HIDE_WINDOW => {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            let active = (wparam.0 & 0xFFFF) as u32;
+            if active == WA_INACTIVE {
+                let should_hide = APP.with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        if let Some(ref mut app) = *guard {
+                            let grace_over = app
+                                .last_shown
+                                .map(|t| t.elapsed() > std::time::Duration::from_millis(200))
+                                .unwrap_or(true);
+                            if app.visible && app.recording_key.is_none() && grace_over {
+                                app.prepare_hide();
+                                return true;
+                            }
+                        }
+                    }
+                    false
+                });
+                if should_hide {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_SIZE => {
+            let w = (lparam.0 & 0xFFFF) as u32;
+            let h = ((lparam.0 >> 16) & 0xFFFF) as u32;
+            APP.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(ref mut app) = *guard {
+                        app.resize(w, h);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let _ = BeginPaint(hwnd, &mut ps);
+            APP.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(ref mut app) = *guard {
+                        app.render();
+                    }
+                }
+            });
+            let _ = EndPaint(hwnd, &ps);
+            LRESULT(0)
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            let handled = APP.with(|cell| {
+                if let Some(ref mut app) = *cell.borrow_mut() {
+                    app.on_key_down(wparam.0 as u32)
+                } else {
+                    false
+                }
+            });
+            if handled {
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
+        WM_CHAR => {
+            if let Some(ch) = char::from_u32(wparam.0 as u32) {
+                APP.with(|cell| {
+                    if let Some(ref mut app) = *cell.borrow_mut() {
+                        app.on_char(ch);
+                    }
+                });
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = get_xy(lparam);
+            APP.with(|cell| {
+                if let Some(ref mut app) = *cell.borrow_mut() {
+                    app.on_mouse_move(x, y);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = get_xy(lparam);
+            let start_drag = APP.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(ref mut app) = *guard {
+                        return app.on_click(x, y, false);
+                    }
+                }
+                false
+            });
+            if start_drag {
+                let _ = ReleaseCapture();
+                let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(0));
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONDBLCLK => {
+            let (x, y) = get_xy(lparam);
+            APP.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(ref mut app) = *guard {
+                        let _ = app.on_click(x, y, true);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
+            APP.with(|cell| {
+                if let Some(ref mut app) = *cell.borrow_mut() {
+                    app.on_mouse_wheel(delta);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            unregister_global_hotkeys(hwnd);
+            let _ = RemoveClipboardFormatListener(hwnd);
+            TRAY.with(|t| {
+                *t.borrow_mut() = None;
+            });
+            APP.with(|cell| {
+                *cell.borrow_mut() = None;
+            });
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn main() {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+
+        // Single-instance guard: if already running, bring existing window to front
+        let mutex_name = to_wide_null("Local\\MemoClipboardManagerMutex");
+        let _mutex = CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr()));
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let cls = to_wide_null("MemoClipboardWindowClass");
+            if let Ok(existing) = FindWindowW(PCWSTR(cls.as_ptr()), PCWSTR::null()) {
+                if !existing.0.is_null() {
+                    let _ = PostMessageW(existing, WM_COMMAND, WPARAM(IDM_OPEN), LPARAM(0));
+                }
+            }
+            CoUninitialize();
+            return;
+        }
+
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hicon = LoadIconW(hinstance, PCWSTR(1usize as *const u16)).unwrap_or_default();
+        let class_name = to_wide_null("MemoClipboardWindowClass");
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: hinstance.into(),
+            hIcon: hicon,
+            hIconSm: hicon,
+            lpszClassName: PCWSTR(class_name.as_ptr()),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+
+        let title = to_wide_null("Memo");
+        let _hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            WS_POPUP,
+            0,
+            0,
+            WIN_WIDTH,
+            WIN_HEIGHT,
+            None,
+            None,
+            hinstance,
+            None,
+        )
+        .expect("Pencere oluşturulamadı");
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        CoUninitialize();
+    }
+}
