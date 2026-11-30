@@ -28,20 +28,20 @@
 **Memo** is a modern, open-source alternative to **Ditto** for **Windows, macOS, and Linux**, written in **pure Rust**. On Windows it uses native **Win32 API + Direct2D/DirectWrite** (~1.5 MB single `.exe`, ~2.4 MB idle RAM, 0% idle CPU); on macOS and Linux it runs natively via **egui (`eframe`) + `arboard`**, sharing the same fast **SQLite + FTS5** core.
 
 ```text
-+-----------------------------------------------------------------------+
-|  🔍 Search... (Ctrl+V paste, Ctrl+A select, ↑↓ navigate)    [☀] [⚙]  |
-|  [All] [📌 Pinned] [Text] [Image] [Link] [Files] [📁 Work] [+ Folder] |
-+------------------------------------+----------------------------------+
-|  [KOD] fn main() { println!... [1] |  Preview                         |
-|        Code.exe · 2m               |  ------------------------------- |
-| ---------------------------------- |  fn main() {                     |
-|  [███] #4F8CFF                 [2] |      println!("Hello Memo!");    |
-|        Figma.exe · 5m              |  }                               |
-| ---------------------------------- |                                  |
-|  [IMG] Image (1920×1080)       [3] |  ------------------------------- |
-|        SnippingTool · 12m          |  Type: KOD · 38 chars · Code.exe |
-|                                    |  [Paste ↵] [Plain] [✏️ Edit] [📌] |
-+------------------------------------+----------------------------------+
++----------------------------------------------------------------------+
+|  Search... (Ctrl+V paste, Ctrl+A select, Up/Down)         [*] [Gear] |
+|  [All] [Pinned] [Text] [Image] [Link] [Files] [Work] [+ Folder]      |
++-----------------------------------+----------------------------------+
+|  [KOD] fn main() { println!... [1]|  Preview                         |
+|        * Code.exe - 2m            |  ------------------------------- |
+| --------------------------------- |  fn main() {                     |
+|  [CLR] #4F8CFF                 [2]|      println!("Hello Memo!");    |
+|        Figma.exe - 5m             |  }                               |
+| --------------------------------- |                                  |
+|  [IMG] Image (1920x1080)       [3]|  ------------------------------- |
+|        SnippingTool - 12m         |  Type: KOD | 38 chars | Code.exe |
+|                                   |  [Paste] [Plain] [Edit] [Pin]    |
++-----------------------------------+----------------------------------+
 ```
 
 ---
