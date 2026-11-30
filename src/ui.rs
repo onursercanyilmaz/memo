@@ -17,7 +17,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
     ID2D1SolidColorBrush, D2D1_BITMAP_PROPERTIES, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ROUNDED_RECT,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -32,8 +32,6 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
-use windows::Win32::System::Memory::SetProcessWorkingSetSizeEx;
-use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
@@ -442,15 +440,6 @@ impl AppState {
         self.visible = false;
         self.editing_clip_id = None;
         self.cached_bitmap = None;
-        self.render_target = None; // Release D2D surface when hidden
-        unsafe {
-            let _ = SetProcessWorkingSetSizeEx(
-                GetCurrentProcess(),
-                usize::MAX,
-                usize::MAX,
-                Default::default(),
-            );
-        }
     }
 
     pub fn invalidate(&self) {
@@ -477,8 +466,7 @@ impl AppState {
         unsafe {
             let mut rc = RECT::default();
             let _ = GetClientRect(self.hwnd, &mut rc);
-            let mut props = D2D1_RENDER_TARGET_PROPERTIES::default();
-            props.r#type = D2D1_RENDER_TARGET_TYPE_SOFTWARE;
+            let props = D2D1_RENDER_TARGET_PROPERTIES::default();
             let hwnd_props = D2D1_HWND_RENDER_TARGET_PROPERTIES {
                 hwnd: self.hwnd,
                 pixelSize: D2D_SIZE_U {
@@ -1276,7 +1264,10 @@ impl AppState {
         let Some(hwnd_rt) = self.render_target.clone() else {
             return;
         };
-        let rt: ID2D1RenderTarget = hwnd_rt.cast().unwrap();
+        let Ok(rt) = hwnd_rt.cast::<ID2D1RenderTarget>() else {
+            self.render_target = None;
+            return;
+        };
         let pal = palette(self.settings.theme);
         self.hit_rects.clear();
         let mut hits: Vec<HitRect> = Vec::new();
@@ -1290,16 +1281,35 @@ impl AppState {
             rt.BeginDraw();
             rt.Clear(Some(&pal.bg));
 
-            let b_surface = rt.CreateSolidColorBrush(&pal.surface, None).unwrap();
-            let b_hover = rt.CreateSolidColorBrush(&pal.surface_hover, None).unwrap();
-            let b_sel = rt.CreateSolidColorBrush(&pal.surface_selected, None).unwrap();
-            let b_border = rt.CreateSolidColorBrush(&pal.border, None).unwrap();
-            let b_accent = rt.CreateSolidColorBrush(&pal.accent, None).unwrap();
-            let b_accent_soft = rt.CreateSolidColorBrush(&pal.accent_soft, None).unwrap();
-            let b_text = rt.CreateSolidColorBrush(&pal.text_primary, None).unwrap();
-            let b_muted = rt.CreateSolidColorBrush(&pal.text_secondary, None).unwrap();
-            let b_pin = rt.CreateSolidColorBrush(&pal.pin_color, None).unwrap();
-            let b_danger = rt.CreateSolidColorBrush(&pal.danger, None).unwrap();
+            let (
+                Ok(b_surface),
+                Ok(b_hover),
+                Ok(b_sel),
+                Ok(b_border),
+                Ok(b_accent),
+                Ok(b_accent_soft),
+                Ok(b_text),
+                Ok(b_muted),
+                Ok(b_pin),
+                Ok(b_danger),
+            ) = (
+                rt.CreateSolidColorBrush(&pal.surface, None),
+                rt.CreateSolidColorBrush(&pal.surface_hover, None),
+                rt.CreateSolidColorBrush(&pal.surface_selected, None),
+                rt.CreateSolidColorBrush(&pal.border, None),
+                rt.CreateSolidColorBrush(&pal.accent, None),
+                rt.CreateSolidColorBrush(&pal.accent_soft, None),
+                rt.CreateSolidColorBrush(&pal.text_primary, None),
+                rt.CreateSolidColorBrush(&pal.text_secondary, None),
+                rt.CreateSolidColorBrush(&pal.pin_color, None),
+                rt.CreateSolidColorBrush(&pal.danger, None),
+            )
+            else {
+                let _ = rt.EndDraw(None, None);
+                self.render_target = None;
+                self.cached_bitmap = None;
+                return;
+            };
 
             // Outer border
             rt.DrawRoundedRectangle(
@@ -2514,7 +2524,10 @@ impl AppState {
                 }
             }
 
-            let _ = rt.EndDraw(None, None);
+            if rt.EndDraw(None, None).is_err() {
+                self.render_target = None;
+                self.cached_bitmap = None;
+            }
         }
 
         self.hit_rects = hits;

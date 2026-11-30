@@ -405,7 +405,11 @@ pub fn capture_clipboard(hwnd: HWND, settings: &Settings) -> Option<NewClip> {
                 if !img_path.exists() {
                     if let Ok(file) = File::create(&img_path) {
                         let writer = BufWriter::new(file);
-                        let encoder = image::codecs::png::PngEncoder::new(writer);
+                        let encoder = image::codecs::png::PngEncoder::new_with_quality(
+                            writer,
+                            image::codecs::png::CompressionType::Fast,
+                            image::codecs::png::FilterType::NoFilter,
+                        );
                         let _ = encoder.write_image(
                             &rgba,
                             w as u32,
