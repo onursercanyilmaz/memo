@@ -15,12 +15,22 @@ permissions:
   contents: write
 
 jobs:
-  build-windows:
-    name: Build Windows Binaries
-    runs-on: windows-latest
+  build-all:
+    name: Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgtk-3-dev
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -31,7 +41,8 @@ jobs:
       - name: Build release binary
         run: cargo build --release
 
-      - name: Build Windows Installer (Inno Setup)
+      - name: Package Windows Installer & Portable Binary
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
@@ -47,39 +58,32 @@ jobs:
           }
           & $iscc installer\memo.iss
 
-      - name: Upload Unsigned Artifacts
+      - name: Package Linux Binary
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist
+          cp target/release/memo dist/memo-linux-x64
+
+      - name: Package macOS Binary
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist
+          ARCH=$(uname -m)
+          if [ "$ARCH" = "arm64" ]; then
+            cp target/release/memo dist/memo-macos-arm64
+          else
+            cp target/release/memo dist/memo-macos-x64
+          fi
+
+      - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: binaries-windows
-          path: dist/*.*
-
-  sign-artifacts:
-    name: Code Sign via SignPath.io
-    needs: build-windows
-    if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
-    runs-on: windows-latest
-    steps:
-      - name: Submit signing request to SignPath.io
-        uses: signpath/github-action-submit-signing-request@v1
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'memo' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
-          github-artifact-id: ${{ needs.build-windows.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: dist-signed
-
-      - name: Upload Signed Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: binaries-windows-signed
-          path: dist-signed/*.*
+          name: binaries-${{ matrix.os }}
+          path: dist/*
 
   publish-release:
     name: Publish GitHub Release & npm
-    needs: [build-windows, sign-artifacts]
-    if: ${{ !failure() && (needs.build-windows.result == 'success') }}
+    needs: build-all
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -87,19 +91,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Download signed binaries (if available)
-        continue-on-error: true
+      - name: Download all built binaries
         uses: actions/download-artifact@v4
         with:
-          name: binaries-windows-signed
           path: dist
-
-      - name: Download unsigned binaries (fallback if SignPath not configured)
-        if: ${{ hashFiles('dist/*.*') == '' }}
-        uses: actions/download-artifact@v4
-        with:
-          name: binaries-windows
-          path: dist
+          merge-multiple: true
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -110,9 +106,12 @@ jobs:
           draft: false
           prerelease: false
           generate_release_notes: true
+          fail_on_unmatched_files: false
           files: |
             dist/Memo-Setup-*.exe
             dist/memo-windows-x64.exe
+            dist/memo-linux-x64
+            dist/memo-macos-*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

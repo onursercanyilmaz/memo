@@ -1,51 +1,59 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+#[cfg(target_os = "windows")]
 mod clipboard;
 mod config;
 mod db;
+#[cfg(target_os = "windows")]
 mod paste;
+#[cfg(target_os = "windows")]
 mod tray;
+#[cfg(target_os = "windows")]
 mod ui;
+#[cfg(not(target_os = "windows"))]
+mod unix_app;
 
-use clipboard::capture_clipboard;
-use config::{db_path, images_dir, Settings};
-use db::Database;
-use paste::{
-    capture_previous_foreground, register_global_hotkeys, unregister_global_hotkeys,
-    HOTKEY_TOGGLE_PAUSE, HOTKEY_TOGGLE_WINDOW,
-};
-use std::cell::RefCell;
-use tray::{
-    TrayIcon, IDM_CLEAR, IDM_EXIT, IDM_OPEN, IDM_PAUSE, IDM_SETTINGS, WM_TRAYICON,
-};
-use ui::{AppState, WIN_HEIGHT, WIN_WIDTH};
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
-use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::HiDpi::{
-    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
-use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, LoadIconW,
-    PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetForegroundWindow,
-    SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, HTCAPTION, HWND_TOPMOST, MSG,
-    SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR,
-    WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT,
-    WM_RBUTTONUP, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
-};
+#[cfg(target_os = "windows")]
+mod win_app {
+    use crate::clipboard::capture_clipboard;
+    use crate::config::{db_path, images_dir, Settings};
+    use crate::db::Database;
+    use crate::paste::{
+        capture_previous_foreground, register_global_hotkeys, unregister_global_hotkeys,
+        HOTKEY_TOGGLE_PAUSE, HOTKEY_TOGGLE_WINDOW,
+    };
+    use crate::tray::{
+        TrayIcon, IDM_CLEAR, IDM_EXIT, IDM_OPEN, IDM_PAUSE, IDM_SETTINGS, WM_TRAYICON,
+    };
+    use crate::ui::{AppState, WIN_HEIGHT, WIN_WIDTH};
+    use std::cell::RefCell;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::HiDpi::{
+        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, LoadIconW,
+        PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetForegroundWindow,
+        SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, HTCAPTION, HWND_TOPMOST, MSG,
+        SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR,
+        WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN,
+        WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT,
+        WM_RBUTTONUP, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    };
 
-const WM_HIDE_WINDOW: u32 = WM_APP + 2;
+    const WM_HIDE_WINDOW: u32 = WM_APP + 2;
 
-thread_local! {
-    static APP: RefCell<Option<AppState>> = const { RefCell::new(None) };
-    static TRAY: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
-}
+    thread_local! {
+        static APP: RefCell<Option<AppState>> = const { RefCell::new(None) };
+        static TRAY: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
+    }
 
 fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -419,7 +427,7 @@ unsafe extern "system" fn wnd_proc(
     }
 }
 
-fn main() {
+pub fn run() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -478,4 +486,12 @@ fn main() {
 
         CoUninitialize();
     }
+}
+}
+
+fn main() {
+    #[cfg(target_os = "windows")]
+    win_app::run();
+    #[cfg(not(target_os = "windows"))]
+    unix_app::run();
 }

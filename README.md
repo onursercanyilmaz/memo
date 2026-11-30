@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/memo.png" alt="Memo Logo" width="128" height="128" />
   <h1>Memo</h1>
-  <p><strong>Ultra-lightweight, blazing-fast open-source Windows clipboard manager built with pure Rust &amp; Direct2D.</strong></p>
+  <p><strong>Ultra-lightweight, blazing-fast open-source clipboard manager for Windows, macOS &amp; Linux — built with pure Rust.</strong></p>
 
   <p>
     <a href="https://onursercanyilmaz.github.io/memo/"><img src="https://img.shields.io/badge/Website-GitHub%20Pages-4F8CFF?style=flat-square" alt="Website" /></a>
@@ -9,7 +9,7 @@
     <a href="https://github.com/onursercanyilmaz/memo/releases"><img src="https://img.shields.io/github/v/release/onursercanyilmaz/memo?style=flat-square&color=blue&label=Release" alt="Release" /></a>
     <a href="https://www.npmjs.com/package/memo-clipboard"><img src="https://img.shields.io/badge/npm-memo--clipboard-CB3837?style=flat-square&logo=npm" alt="npm" /></a>
     <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-1.80%2B-orange?style=flat-square&logo=rust" alt="Rust" /></a>
-    <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows" />
+    <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4?style=flat-square" alt="Platforms" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square" alt="License" /></a>
   </p>
 
@@ -25,7 +25,7 @@
 
 ---
 
-**Memo** is a modern, open-source alternative to **Ditto**, written from the ground up in **pure Rust**, **Win32 API**, and **Direct2D / DirectWrite**. It monitors your clipboard with **0% idle CPU**, indexes history in **SQLite + FTS5**, and opens in **< 5 ms** — all in a single **~1.5 MB** executable using **~2.4 MB** idle private memory.
+**Memo** is a modern, open-source alternative to **Ditto** for **Windows, macOS, and Linux**, written in **pure Rust**. On Windows it uses native **Win32 API + Direct2D/DirectWrite** (~1.5 MB single `.exe`, ~2.4 MB idle RAM, 0% idle CPU); on macOS and Linux it runs natively via **egui (`eframe`) + `arboard`**, sharing the same fast **SQLite + FTS5** core.
 
 ```text
 +-----------------------------------------------------------------------+

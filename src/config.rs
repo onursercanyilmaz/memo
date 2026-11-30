@@ -1,11 +1,14 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+#[cfg(target_os = "windows")]
 use windows::core::{PCWSTR, PWSTR};
+#[cfg(target_os = "windows")]
 use windows::Win32::System::Registry::{
     RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY_CURRENT_USER, KEY_WRITE,
     REG_SZ,
 };
+#[cfg(target_os = "windows")]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
 };
@@ -49,6 +52,7 @@ impl HotkeyBinding {
         }
     }
 
+    #[cfg(target_os = "windows")]
     pub fn win32_modifiers(&self) -> u32 {
         let mut m = MOD_NOREPEAT.0;
         if self.ctrl {
@@ -197,9 +201,22 @@ impl Default for Settings {
 }
 
 pub fn app_data_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
+
+    #[cfg(target_os = "macos")]
+    let base = std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join("Library/Application Support"))
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .unwrap_or_else(|| PathBuf::from("."));
+
     let dir = base.join("memo");
     let _ = fs::create_dir_all(&dir);
     let _ = fs::create_dir_all(dir.join("images"));
@@ -245,6 +262,7 @@ impl Settings {
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn apply_autostart(enabled: bool) {
     unsafe {
         let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run\0"
@@ -284,6 +302,44 @@ pub fn apply_autostart(enabled: bool) {
         }
     }
     let _ = PWSTR::null();
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn apply_autostart(enabled: bool) {
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        #[cfg(target_os = "macos")]
+        {
+            let plist = home.join("Library/LaunchAgents/com.memo.clipboard.plist");
+            if enabled {
+                if let Ok(exe) = std::env::current_exe() {
+                    let content = format!(
+                        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>com.memo.clipboard</string><key>ProgramArguments</key><array><string>{}</string></array><key>RunAtLoad</key><true/></dict></plist>\n",
+                        exe.display()
+                    );
+                    let _ = fs::create_dir_all(plist.parent().unwrap());
+                    let _ = fs::write(plist, content);
+                }
+            } else {
+                let _ = fs::remove_file(plist);
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let desktop = home.join(".config/autostart/memo.desktop");
+            if enabled {
+                if let Ok(exe) = std::env::current_exe() {
+                    let content = format!(
+                        "[Desktop Entry]\nType=Application\nName=Memo\nExec={}\nX-GNOME-Autostart-enabled=true\n",
+                        exe.display()
+                    );
+                    let _ = fs::create_dir_all(desktop.parent().unwrap());
+                    let _ = fs::write(desktop, content);
+                }
+            } else {
+                let _ = fs::remove_file(desktop);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

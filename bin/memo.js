@@ -4,19 +4,34 @@
 const { spawn, execSync } = require("child_process");
 const fs = require("fs");
 const https = require("https");
+const os = require("os");
 const path = require("path");
 
-if (process.platform !== "win32") {
-  console.error("[memo] Memo currently supports Windows 10/11 only.");
-  process.exit(1);
+const rootDir = path.resolve(__dirname, "..");
+const isWin = process.platform === "win32";
+const isMac = process.platform === "darwin";
+
+function getAssetName() {
+  if (isWin) return "memo-windows-x64.exe";
+  if (isMac) return process.arch === "arm64" ? "memo-macos-arm64" : "memo-macos-x64";
+  return "memo-linux-x64";
 }
 
-const rootDir = path.resolve(__dirname, "..");
-const releaseExe = path.join(rootDir, "target", "release", "memo.exe");
-const installDir = path.join(process.env.LOCALAPPDATA || rootDir, "Memo");
-const installedExe = path.join(installDir, "memo.exe");
-const RELEASE_URL =
-  "https://github.com/onursercanyilmaz/memo/releases/latest/download/memo-windows-x64.exe";
+function getInstallPath() {
+  if (isWin) {
+    return path.join(process.env.LOCALAPPDATA || rootDir, "Memo", "memo.exe");
+  }
+  return path.join(os.homedir(), ".local", "bin", "memo");
+}
+
+const releaseExe = path.join(
+  rootDir,
+  "target",
+  "release",
+  isWin ? "memo.exe" : "memo"
+);
+const installedExe = getInstallPath();
+const RELEASE_URL = `https://github.com/onursercanyilmaz/memo/releases/latest/download/${getAssetName()}`;
 
 function findExecutable() {
   if (fs.existsSync(releaseExe)) return releaseExe;
@@ -46,7 +61,14 @@ function downloadFile(url, dest, redirectsLeft = 5) {
         fs.mkdirSync(path.dirname(dest), { recursive: true });
         const file = fs.createWriteStream(dest);
         res.pipe(file);
-        file.on("finish", () => file.close(resolve));
+        file.on("finish", () => {
+          file.close(() => {
+            if (!isWin) {
+              fs.chmodSync(dest, 0o755);
+            }
+            resolve();
+          });
+        });
         file.on("error", (err) => {
           fs.unlink(dest, () => reject(err));
         });
@@ -69,7 +91,7 @@ async function main() {
   }
 
   if (!exePath) {
-    console.log("[memo] Downloading memo-windows-x64.exe from GitHub Releases...");
+    console.log(`[memo] Downloading ${getAssetName()} from GitHub Releases...`);
     try {
       await downloadFile(RELEASE_URL, installedExe);
       exePath = installedExe;
