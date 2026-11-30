@@ -4,9 +4,9 @@ use crate::config::{
 use crate::db::{now_unix, ClipItem, ClipKind, Database, FilterTab, Folder};
 use crate::unix_clipboard::{sha256_hex, start_clipboard_worker, ClipboardCmd, ClipboardEvent};
 use crate::unix_platform::{
-    activate_app_and_paste, frontmost_app_info, hotkey_to_global, is_accessibility_trusted,
-    load_tray_icon, load_window_icon, open_accessibility_settings, open_url,
-    write_pasteboard_files, write_pasteboard_rich_text,
+    activate_app_and_paste, activate_self_app, frontmost_app_info, hotkey_to_global,
+    is_accessibility_trusted, load_tray_icon, load_window_icon, open_accessibility_settings,
+    open_url, write_pasteboard_files, write_pasteboard_rich_text,
 };
 use arboard::Clipboard;
 use eframe::egui;
@@ -393,6 +393,7 @@ struct UnixMemoApp {
     edit_buffer: String,
     show_settings: bool,
     recording_hotkey: bool,
+    draft_hotkey: HotkeyBinding,
     blacklist_input: String,
     max_items_input: String,
     retention_days_input: String,
@@ -451,6 +452,7 @@ impl UnixMemoApp {
         // Setup Tray Icon
         let tray_handles = Self::build_tray(settings.paused, wake_tx.clone(), cc.egui_ctx.clone());
 
+        let draft_hotkey = settings.keybindings.toggle_window.clone();
         let blacklist_input = settings.blacklisted_apps.join(", ");
         let max_items_input = settings.max_items.to_string();
         let retention_days_input = settings.retention_days.to_string();
@@ -482,6 +484,7 @@ impl UnixMemoApp {
             edit_buffer: String::new(),
             show_settings: false,
             recording_hotkey: false,
+            draft_hotkey,
             blacklist_input,
             max_items_input,
             retention_days_input,
@@ -658,6 +661,7 @@ impl UnixMemoApp {
         self.window_visible = true;
         self.focus_search = true;
         self.reload();
+        activate_self_app();
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
@@ -688,7 +692,43 @@ impl UnixMemoApp {
         });
     }
 
+    fn begin_recording_hotkey(&mut self) {
+        self.recording_hotkey = true;
+        if let Some(ref mgr) = self.hotkey_manager {
+            if let Some(old) = self.registered_toggle_hotkey.take() {
+                let _ = mgr.unregister(old);
+            }
+        }
+    }
+
+    fn cancel_recording_hotkey(&mut self) {
+        self.recording_hotkey = false;
+        if let Some(ref mgr) = self.hotkey_manager {
+            if self.registered_toggle_hotkey.is_none() {
+                if let Some(hk) = hotkey_to_global(&self.settings.keybindings.toggle_window) {
+                    if mgr.register(hk).is_ok() {
+                        self.registered_toggle_hotkey = Some(hk);
+                        if let Ok(mut g) = self.active_hotkey_id.lock() {
+                            *g = Some(hk.id());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn update_global_hotkey(&mut self, new_binding: HotkeyBinding) {
+        let is_tr = self.settings.language == UiLanguage::Turkish;
+        if !(new_binding.ctrl || new_binding.shift || new_binding.alt || new_binding.win)
+            && !(0x70..=0x7B).contains(&new_binding.vk)
+        {
+            self.set_status(tr(
+                is_tr,
+                "Please select at least one modifier key (or F1-F12)",
+                "Lütfen en az bir yardımcı tuş (Ctrl/Shift/Option/Cmd) veya F1-F12 seçin",
+            ));
+            return;
+        }
         if let Some(ref mgr) = self.hotkey_manager {
             if let Some(old) = self.registered_toggle_hotkey.take() {
                 let _ = mgr.unregister(old);
@@ -699,13 +739,36 @@ impl UnixMemoApp {
                     if let Ok(mut g) = self.active_hotkey_id.lock() {
                         *g = Some(hk.id());
                     }
-                    self.settings.keybindings.toggle_window = new_binding;
+                    self.settings.keybindings.toggle_window = new_binding.clone();
+                    self.draft_hotkey = new_binding;
                     let _ = self.settings.save();
-                    self.set_status("Global hotkey updated");
+                    self.set_status(tr(
+                        is_tr,
+                        "Global shortcut updated!",
+                        "Genel kısayol güncellendi!",
+                    ));
                 } else {
-                    self.set_status("Failed to register hotkey (already in use)");
+                    // Rollback: re-register previous working hotkey
+                    if let Some(prev_hk) = hotkey_to_global(&self.settings.keybindings.toggle_window)
+                    {
+                        if mgr.register(prev_hk).is_ok() {
+                            self.registered_toggle_hotkey = Some(prev_hk);
+                            if let Ok(mut g) = self.active_hotkey_id.lock() {
+                                *g = Some(prev_hk.id());
+                            }
+                        }
+                    }
+                    self.set_status(tr(
+                        is_tr,
+                        "Shortcut is already used by macOS or another app",
+                        "Bu kısayol sistem veya başka bir uygulama tarafından kullanılıyor",
+                    ));
                 }
             }
+        } else {
+            self.settings.keybindings.toggle_window = new_binding.clone();
+            self.draft_hotkey = new_binding;
+            let _ = self.settings.save();
         }
     }
 
@@ -867,6 +930,10 @@ impl UnixMemoApp {
             let cmd_or_ctrl = i.modifiers.command || i.modifiers.ctrl;
 
             if i.key_pressed(egui::Key::Escape) {
+                if self.recording_hotkey {
+                    // Handled inside Settings shortcut recorder so Settings stays open
+                    return;
+                }
                 if self.editing_clip_id.is_some() {
                     self.editing_clip_id = None;
                 } else if self.show_settings {
@@ -1214,19 +1281,48 @@ impl eframe::App for UnixMemoApp {
                         let _ = self.settings.save();
                     }
 
-                    ui.horizontal(|ui| {
-                        ui.label(tr(is_tr, "Global Hotkey:", "Genel Kısayol:"));
-                        let current_label = self.settings.keybindings.toggle_window.format_display();
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new(tr(
+                            is_tr,
+                            "Open / Hide Memo Shortcut:",
+                            "Memo'yu Aç / Gizle Kısayolu:",
+                        ))
+                        .strong(),
+                    );
+                    let current_label = self.settings.keybindings.toggle_window.format_display();
+                    ui.horizontal_wrapped(|ui| {
                         if self.recording_hotkey {
-                            if ui
-                                .button(tr(
+                            let held_mods = ctx.input(|i| {
+                                let mut parts = Vec::new();
+                                if i.modifiers.ctrl {
+                                    parts.push("Ctrl");
+                                }
+                                if i.modifiers.shift {
+                                    parts.push("Shift");
+                                }
+                                if i.modifiers.alt {
+                                    parts.push(if cfg!(target_os = "macos") { "Option" } else { "Alt" });
+                                }
+                                if i.modifiers.mac_cmd || i.modifiers.command {
+                                    parts.push(if cfg!(target_os = "macos") { "Cmd" } else { "Win" });
+                                }
+                                parts.join(" + ")
+                            });
+                            let prompt = if held_mods.is_empty() {
+                                tr(
                                     is_tr,
-                                    "Press keys... (Esc cancel)",
-                                    "Tuşlara basın... (Esc iptal)",
-                                ))
-                                .clicked()
-                            {
-                                self.recording_hotkey = false;
+                                    "Press any key combo... (Esc cancels)",
+                                    "Yeni tuş kombinasyonuna basın... (Esc iptal)",
+                                )
+                                .to_string()
+                            } else if is_tr {
+                                format!("Basılı: {} + ... (Tuş bekleniyor)", held_mods)
+                            } else {
+                                format!("Held: {} + ... (Press key)", held_mods)
+                            };
+                            if ui.button(prompt).clicked() {
+                                self.cancel_recording_hotkey();
                             }
                             let mut captured: Option<HotkeyBinding> = None;
                             let mut cancelled = false;
@@ -1273,18 +1369,20 @@ impl eframe::App for UnixMemoApp {
                                 }
                             });
                             if cancelled {
-                                self.recording_hotkey = false;
+                                self.cancel_recording_hotkey();
                             } else if let Some(binding) = captured {
                                 self.recording_hotkey = false;
                                 self.update_global_hotkey(binding);
                             }
                         } else {
                             egui::ComboBox::from_id_salt("hotkey_preset")
+                                .width(175.0)
                                 .selected_text(&current_label)
                                 .show_ui(ui, |ui| {
                                     let presets = [
                                         ("Ctrl + Shift + V", HotkeyBinding::new(true, true, false, false, 'V' as u32)),
                                         ("Option + Shift + V", HotkeyBinding::new(false, true, true, false, 'V' as u32)),
+                                        ("Option + Space", HotkeyBinding::new(false, false, true, false, 0x20)),
                                         ("Cmd + Shift + V", HotkeyBinding::new(false, true, false, true, 'V' as u32)),
                                         ("Ctrl + Option + V", HotkeyBinding::new(true, false, true, false, 'V' as u32)),
                                     ];
@@ -1300,9 +1398,48 @@ impl eframe::App for UnixMemoApp {
                                         }
                                     }
                                 });
-                            if ui.button(tr(is_tr, "Record", "Kaydet")).clicked() {
-                                self.recording_hotkey = true;
+                            if ui
+                                .button(tr(is_tr, "🎙 Record Key", "🎙 Tuşa Basarak Ata"))
+                                .clicked()
+                            {
+                                self.begin_recording_hotkey();
                             }
+                        }
+                    });
+
+                    // Custom modifier + key builder (works even for OS-reserved combos)
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(&mut self.draft_hotkey.ctrl, "Ctrl");
+                        ui.checkbox(&mut self.draft_hotkey.shift, "Shift");
+                        ui.checkbox(
+                            &mut self.draft_hotkey.alt,
+                            if cfg!(target_os = "macos") { "Option" } else { "Alt" },
+                        );
+                        ui.checkbox(
+                            &mut self.draft_hotkey.win,
+                            if cfg!(target_os = "macos") { "Cmd" } else { "Win" },
+                        );
+                        egui::ComboBox::from_id_salt("draft_hotkey_key")
+                            .width(85.0)
+                            .selected_text(crate::config::vk_to_name(self.draft_hotkey.vk))
+                            .show_ui(ui, |ui| {
+                                let mut keys: Vec<u32> = Vec::new();
+                                keys.push(0x20); // Space
+                                keys.extend('A' as u32..='Z' as u32);
+                                keys.extend('0' as u32..='9' as u32);
+                                keys.extend(0x70..=0x7B); // F1-F12
+                                keys.push(0xC0); // `
+                                for vk in keys {
+                                    ui.selectable_value(
+                                        &mut self.draft_hotkey.vk,
+                                        vk,
+                                        crate::config::vk_to_name(vk),
+                                    );
+                                }
+                            });
+                        if ui.button(tr(is_tr, "Apply", "Uygula")).clicked() {
+                            let b = self.draft_hotkey.clone();
+                            self.update_global_hotkey(b);
                         }
                     });
 

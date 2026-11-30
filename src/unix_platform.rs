@@ -161,6 +161,16 @@ mod macos {
         })
     }
 
+    pub fn activate_self_app() {
+        autoreleasepool(|_| {
+            let app = NSRunningApplication::currentApplication();
+            #[allow(deprecated)]
+            let _ = app.activateWithOptions(
+                NSApplicationActivationOptions::ActivateIgnoringOtherApps,
+            );
+        });
+    }
+
     pub fn activate_app_and_paste(pid: Option<i32>) -> bool {
         if let Some(target_pid) = pid {
             autoreleasepool(|_| {
@@ -251,6 +261,7 @@ mod macos {
             Some((name, 0))
         }
     }
+    pub fn activate_self_app() {}
     pub fn activate_app_and_paste(_pid: Option<i32>) -> bool {
         std::thread::sleep(std::time::Duration::from_millis(65));
         if let Ok(st) = Command::new("xdotool")
@@ -274,7 +285,7 @@ mod macos {
 }
 
 pub use macos::{
-    activate_app_and_paste, frontmost_app_info, is_accessibility_trusted,
+    activate_app_and_paste, activate_self_app, frontmost_app_info, is_accessibility_trusted,
     is_pasteboard_concealed, open_accessibility_settings, pasteboard_change_count,
     read_pasteboard_files, read_pasteboard_rich_text, write_pasteboard_files,
     write_pasteboard_rich_text,
@@ -393,6 +404,12 @@ mod tests {
 
         let cmd_hk = HotkeyBinding::new(false, true, false, true, 'V' as u32);
         assert!(hotkey_to_global(&cmd_hk).is_some());
+
+        let opt_space = HotkeyBinding::new(false, false, true, false, 0x20);
+        assert!(hotkey_to_global(&opt_space).is_some());
+
+        let f8_hk = HotkeyBinding::new(false, false, false, false, 0x77);
+        assert!(hotkey_to_global(&f8_hk).is_some());
 
         let invalid = HotkeyBinding::new(true, false, false, false, 0xFFFF);
         assert!(hotkey_to_global(&invalid).is_none());
