@@ -133,6 +133,9 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           VER="${{ steps.ver.outputs.version }}"
+          APPLE_ID="$(printf '%s' "$APPLE_ID" | tr -d '[:space:]')"
+          APPLE_APP_SPECIFIC_PASSWORD="$(printf '%s' "$APPLE_APP_SPECIFIC_PASSWORD" | tr -d '[:space:]')"
+          APPLE_TEAM_ID="$(printf '%s' "$APPLE_TEAM_ID" | tr -d '[:space:]')"
           mkdir -p dist
 
           # Build both Apple Silicon (arm64) and Intel (x64) binaries
@@ -324,4 +327,8 @@ jobs:
           else
             rm -f ~/.npmrc
           fi
-          npm publish --provenance --access public --ignore-scripts
+          if npm view "memo-clipboard@$VER" version >/dev/null 2>&1; then
+            echo "memo-clipboard@$VER is already published on npm — skipping publish."
+          else
+            npm publish --provenance --access public --ignore-scripts
+          fi
