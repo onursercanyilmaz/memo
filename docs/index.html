@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Memo — Ultra-Lightweight Rust Clipboard Manager for Windows</title>
+    <title>Memo — Ultra-Lightweight Rust Clipboard Manager</title>
     <meta
       name="description"
-      content="Memo is a modern, open-source Ditto alternative built with pure Rust & Direct2D. ~1.5 MB binary, ~2.4 MB idle RAM, customizable keybindings, folders, and instant auto-paste."
+      content="Memo is a modern, open-source Ditto alternative for Windows, macOS, and Linux built with pure Rust. ~1.5 MB binary, ~2.4 MB idle RAM, custom keybindings, folders, and instant auto-paste."
     />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -27,8 +27,9 @@
           <span>Memo</span>
         </a>
         <nav class="nav-links">
-          <a href="#download" data-i18n="nav.download">Download</a>
           <a href="#features" data-i18n="nav.features">Features</a>
+          <a href="#compare" data-i18n="nav.compare">vs Ditto</a>
+          <a href="#download" data-i18n="nav.download">Download</a>
           <a href="#shortcuts" data-i18n="nav.shortcuts">Shortcuts</a>
           <a href="privacy.html">Privacy</a>
           <a href="terms.html">Terms</a>
@@ -51,11 +52,11 @@
           Your clipboard, <span>reimagined in Rust.</span>
         </h1>
         <p class="lead" data-i18n="hero.lead">
-          A modern, ultra-lightweight Ditto alternative. Zero-polling Win32 capture, FTS5 search, customizable global hotkeys, folders, and instant auto-paste in a single 1.5 MB executable.
+          A modern, ultra-lightweight Ditto alternative. Zero-polling native capture, FTS5 search, customizable global hotkeys, folders, and instant auto-paste — in a single 1.5 MB executable.
         </p>
         <div class="hero-cta">
           <a href="https://github.com/onursercanyilmaz/memo/releases/latest" class="btn btn-primary" data-i18n="hero.dl">
-            Download Installer (.exe)
+            Download Latest Release
           </a>
           <a href="https://github.com/onursercanyilmaz/memo" target="_blank" class="btn btn-secondary">
             GitHub Repo
@@ -80,14 +81,45 @@
             <div class="stat-lbl" data-i18n="stat.cpu">Idle CPU Usage</div>
           </div>
         </div>
+
+        <!-- Interactive Live UI Preview -->
+        <div class="mockup-shell" id="mockupShell">
+          <div class="mock-top">
+            <div class="mock-search">Search... (Ctrl+V paste, Ctrl+A select, ↑↓ navigate)</div>
+            <button class="mock-icon-btn" id="mockThemeBtn" title="Toggle Dark/Light">☀</button>
+          </div>
+          <div class="mock-tabs">
+            <button class="mock-tab active" data-filter="all">All</button>
+            <button class="mock-tab" data-filter="pin">📌 Pinned</button>
+            <button class="mock-tab" data-filter="code">Code</button>
+            <button class="mock-tab" data-filter="color">Color</button>
+            <button class="mock-tab" data-filter="json">JSON</button>
+          </div>
+          <div class="mock-body">
+            <div class="mock-list" id="mockList"></div>
+            <div class="mock-preview">
+              <div>
+                <div id="mockSwatchWrap" style="display:none;margin-bottom:10px;">
+                  <div id="mockSwatchBox" style="height:46px;border-radius:8px;border:1px solid rgba(255,255,255,0.2);"></div>
+                </div>
+                <div class="mock-code" id="mockCode"></div>
+              </div>
+              <div class="mock-actions">
+                <span class="mock-btn primary">Paste ↵</span>
+                <span class="mock-btn">Plain Text</span>
+                <span class="mock-btn">✏️ Edit</span>
+                <span class="mock-btn">📌 Pin</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
     <section id="features">
       <div class="container">
         <h2 class="section-title" data-i18n="feat.title">Built for speed &amp; everyday flow</h2>
-        <p class="section-sub" data-i18n="feat.sub">Everything you loved about Ditto, rebuilt with modern UI and Rust safety.</p>
-
+        <p class="section-sub" data-i18n="feat.sub">Everything you loved about Ditto, rebuilt with modern UI and Rust memory safety.</p>
         <div class="grid-3">
           <div class="card">
             <div class="card-icon">⌨️</div>
@@ -117,8 +149,34 @@
           <div class="card">
             <div class="card-icon">🔒</div>
             <h3 data-i18n="f6.t">Privacy First</h3>
-            <p data-i18n="f6.d">Respects Windows clipboard exclusion flags and skips password managers like KeePass, 1Password, and Bitwarden.</p>
+            <p data-i18n="f6.d">Zero telemetry. Honors Windows clipboard exclusion flags and skips password managers like KeePass, 1Password, and Bitwarden.</p>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="compare">
+      <div class="container">
+        <h2 class="section-title" data-i18n="cmp.title">Memo vs Ditto</h2>
+        <p class="section-sub" data-i18n="cmp.sub">Native performance without the dated 2000s interface.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Feature</th>
+                <th>Memo (v0.2.0)</th>
+                <th>Ditto</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Executable Size</td><td>~1.5 MB (single .exe)</td><td>~14 MB installed</td></tr>
+              <tr><td>Idle Private RAM</td><td>~2.4 MB</td><td>~5–8 MB</td></tr>
+              <tr><td>Platforms</td><td>Windows, macOS, Linux</td><td>Windows only</td></tr>
+              <tr><td>UI Engine</td><td>Modern Two-Pane Direct2D / egui</td><td>Classic Win32 MFC List</td></tr>
+              <tr><td>Smart Hex Color &amp; JSON Previews</td><td>✅ Built-in</td><td>❌</td></tr>
+              <tr><td>Custom Key Recorder &amp; Folders</td><td>✅ Built-in</td><td>✅</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -126,25 +184,30 @@
     <section id="download">
       <div class="container">
         <h2 class="section-title" data-i18n="dl.title">Install Memo</h2>
-        <p class="section-sub" data-i18n="dl.sub">Choose the installer (with Desktop shortcut), portable binary, or npm CLI.</p>
-
+        <p class="section-sub" data-i18n="dl.sub">Download for Windows, macOS, Linux, or run via npm CLI.</p>
         <div class="grid-3">
           <div class="card">
             <h3>Windows Installer</h3>
             <p data-i18n="dl.inst">Includes Desktop shortcut, Start Menu entry, and optional Windows autostart.</p>
-            <pre>Memo-Setup-v0.2.0.exe</pre>
+            <div class="code-wrap">
+              <pre>Memo-Setup-v0.2.0.exe</pre>
+            </div>
           </div>
           <div class="card">
             <h3>npm / Node.js CLI</h3>
-            <p data-i18n="dl.npm">Install globally or run directly with npx on Windows 10/11.</p>
-            <pre>npm install -g memo-clipboard
-memo</pre>
+            <p data-i18n="dl.npm">Auto-downloads the matching Windows, macOS, or Linux release binary.</p>
+            <div class="code-wrap">
+              <pre>npx memo-clipboard</pre>
+              <button class="copy-btn" data-copy="npx memo-clipboard">Copy</button>
+            </div>
           </div>
           <div class="card">
             <h3>Build from Source</h3>
-            <p data-i18n="dl.src">Pure Rust toolchain — zero Node or WebView runtime required.</p>
-            <pre>cargo test
-cargo build --release</pre>
+            <p data-i18n="dl.src">Pure Rust toolchain — zero WebView or Electron runtime.</p>
+            <div class="code-wrap">
+              <pre>cargo test && cargo build --release</pre>
+              <button class="copy-btn" data-copy="cargo test && cargo build --release">Copy</button>
+            </div>
           </div>
         </div>
       </div>
@@ -190,42 +253,91 @@ cargo build --release</pre>
     </footer>
 
     <script>
+      const sampleClips = [
+        { type: "code", badge: "KOD", pin: true, title: 'fn main() { println!("Hello Memo!"); }', sub: "📌 Code.exe · 2m · 📁 Rust", body: 'fn main() {\n    println!("Hello Memo!");\n    // < 5ms instant open\n}' },
+        { type: "color", badge: "COLOR", color: "#4F8CFF", pin: false, title: "#4F8CFF", sub: "Figma.exe · 5m", body: "#4F8CFF\nrgb(79, 140, 255)" },
+        { type: "json", badge: "JSON", pin: false, title: '{"name":"memo","ram":"2.4MB"}', sub: "Postman.exe · 9m", body: '{\n  "name": "memo",\n  "ram": "2.4MB",\n  "engine": "Rust + Direct2D"\n}' },
+        { type: "link", badge: "URL", pin: true, title: "https://github.com/onursercanyilmaz/memo", sub: "📌 Chrome.exe · 14m", body: "https://github.com/onursercanyilmaz/memo\n\nClick 🌐 Open to launch in browser." }
+      ];
+      let activeFilter = "all";
+      let selectedId = 0;
+
+      function renderMockup() {
+        const filtered = sampleClips.filter(c =>
+          activeFilter === "all" || (activeFilter === "pin" && c.pin) || c.type === activeFilter
+        );
+        if (selectedId >= filtered.length) selectedId = 0;
+        const listEl = document.getElementById("mockList");
+        listEl.innerHTML = "";
+        filtered.forEach((c, i) => {
+          const card = document.createElement("div");
+          card.className = "mock-card" + (i === selectedId ? " active" : "");
+          const badgeHtml = c.color
+            ? `<span class="mock-swatch" style="background:${c.color}"></span>`
+            : `<span class="mock-badge">${c.badge}</span>`;
+          card.innerHTML = `<div class="mock-card-top">${badgeHtml}<span>${c.title}</span></div><div class="mock-sub">${c.sub}</div>`;
+          card.onclick = () => { selectedId = i; renderMockup(); };
+          listEl.appendChild(card);
+        });
+        const cur = filtered[selectedId];
+        const swWrap = document.getElementById("mockSwatchWrap");
+        if (cur && cur.color) {
+          swWrap.style.display = "block";
+          document.getElementById("mockSwatchBox").style.background = cur.color;
+        } else {
+          swWrap.style.display = "none";
+        }
+        document.getElementById("mockCode").textContent = cur ? cur.body : "";
+      }
+
+      document.querySelectorAll(".mock-tab").forEach(btn => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".mock-tab").forEach(b => b.classList.remove("active"));
+          btn.classList.add("active");
+          activeFilter = btn.dataset.filter;
+          selectedId = 0;
+          renderMockup();
+        });
+      });
+
+      document.getElementById("mockThemeBtn").addEventListener("click", () => {
+        const sh = document.getElementById("mockupShell");
+        sh.classList.toggle("light");
+        document.getElementById("mockThemeBtn").textContent = sh.classList.contains("light") ? "🌙" : "☀";
+      });
+
+      document.querySelectorAll(".copy-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+          navigator.clipboard?.writeText(btn.dataset.copy);
+          btn.textContent = "Copied!";
+          setTimeout(() => (btn.textContent = "Copy"), 1500);
+        });
+      });
+
+      renderMockup();
+
       const tr = {
-        "nav.download": "İndir",
-        "nav.features": "Özellikler",
-        "nav.shortcuts": "Kısayollar",
-        "nav.cta": "İndir",
+        "nav.features": "Özellikler", "nav.compare": "vs Ditto", "nav.download": "İndir", "nav.shortcuts": "Kısayollar", "nav.cta": "İndir",
         "hero.badge": "Açık Kaynak · Saf Rust · Windows, macOS & Linux",
         "hero.title": "Pano geçmişin, <span>Rust hızıyla.</span>",
         "hero.lead": "Ditto'ya modern ve ultra-hafif bir alternatif. Sıfır CPU dinleme, FTS5 arama, özelleştirilebilir kısayollar, klasörler ve anında otomatik yapıştırma — tek 1.5 MB dosya.",
-        "hero.dl": "Kurulum Dosyasını İndir (.exe)",
-        "stat.bin": "Tek Dosya Boyutu",
-        "stat.ram": "Boşta Özel Bellek",
-        "stat.open": "Anında Açılış",
-        "stat.cpu": "Boşta CPU Kullanımı",
+        "hero.dl": "Son Sürümü İndir",
+        "stat.bin": "Tek Dosya Boyutu", "stat.ram": "Boşta Özel Bellek", "stat.open": "Anında Açılış", "stat.cpu": "Boşta CPU Kullanımı",
         "feat.title": "Hız ve günlük akış için tasarlandı",
-        "feat.sub": "Ditto'nun sevilen gücü, modern arayüz ve Rust güvenliğiyle yeniden inşa edildi.",
-        "f1.t": "Özel Tuş Atamaları",
-        "f1.d": "Ayarlar'daki Tuş Kaydedici ile istediğin global kısayolu (F1–F12 dahil) ve pencere içi tuşları ata.",
-        "f2.t": "Klasörler & Sabitleme",
-        "f2.d": "Önemli metinleri klasörlere ayır veya sabitle; otomatik temizlikten asla silinmezler.",
-        "f3.t": "Çoklu Seçim & Birleştirme",
-        "f3.d": "Ctrl+Tık veya Shift+Tık ile birden fazla öğe seçip tek Enter ile alt alta yapıştır.",
-        "f4.t": "Satır İçi Düzenleme & Sağ Tık",
-        "f4.d": "Ctrl+E veya sağ tık menüsüyle metinleri yerinde düzenle, klasöre taşı veya düz metin yapıştır.",
-        "f5.t": "Akıllı Önizleme",
-        "f5.d": "Hex renk kutucukları (#4F8CFF), otomatik JSON formatlama, görsel önizleme ve tek tıkla link açma.",
-        "f6.t": "Önce Gizlilik",
-        "f6.d": "Windows gizli pano işaretlerine uyar; KeePass, 1Password, Bitwarden gibi uygulamaları otomatik atlar.",
-        "dl.title": "Memo'yu Kur",
-        "dl.sub": "Masaüstü kısayollu kurulum sihirbazı, taşınabilir .exe veya npm CLI seçebilirsin.",
+        "feat.sub": "Ditto'nun sevilen gücü, modern arayüz ve Rust bellek güvenliğiyle yeniden inşa edildi.",
+        "f1.t": "Özel Tuş Atamaları", "f1.d": "Ayarlar'daki Tuş Kaydedici ile istediğin global kısayolu (F1–F12 dahil) ve pencere içi tuşları ata.",
+        "f2.t": "Klasörler & Sabitleme", "f2.d": "Önemli metinleri klasörlere ayır veya sabitle; otomatik temizlikten asla silinmezler.",
+        "f3.t": "Çoklu Seçim & Birleştirme", "f3.d": "Ctrl+Tık veya Shift+Tık ile birden fazla öğe seçip tek Enter ile alt alta yapıştır.",
+        "f4.t": "Satır İçi Düzenleme & Sağ Tık", "f4.d": "Ctrl+E veya sağ tık menüsüyle metinleri yerinde düzenle, klasöre taşı veya düz metin yapıştır.",
+        "f5.t": "Akıllı Önizleme", "f5.d": "Hex renk kutucukları (#4F8CFF), otomatik JSON formatlama, görsel önizleme ve tek tıkla link açma.",
+        "f6.t": "Önce Gizlilik", "f6.d": "Sıfır telemetri. Windows gizli pano işaretlerine uyar; KeePass, 1Password, Bitwarden'ı otomatik atlar.",
+        "cmp.title": "Memo vs Ditto", "cmp.sub": "2000'ler arayüzü olmadan yerli performans.",
+        "dl.title": "Memo'yu Kur", "dl.sub": "Windows, macOS, Linux için indir veya npm CLI ile çalıştır.",
         "dl.inst": "Masaüstü kısayolu, Başlat Menüsü ve isteğe bağlı Windows başlangıcı içerir.",
-        "dl.npm": "Windows 10/11'de npm ile global kur veya doğrudan npx ile çalıştır.",
-        "dl.src": "Saf Rust araç zinciri — Node veya WebView gerektirmez.",
-        "sc.title": "Varsayılan Kısayollar",
-        "sc.sub": "Tüm kısayollar Ayarlar (⚙) panelinden değiştirilebilir.",
-        "sc.col1": "Kısayol",
-        "sc.col2": "İşlev",
+        "dl.npm": "Windows, macOS veya Linux için uygun sürümü otomatik indirip çalıştırır.",
+        "dl.src": "Saf Rust araç zinciri — WebView veya Electron gerektirmez.",
+        "sc.title": "Varsayılan Kısayollar", "sc.sub": "Tüm kısayollar Ayarlar (⚙) panelinden değiştirilebilir.",
+        "sc.col1": "Kısayol", "sc.col2": "İşlev",
         "sc.r1": "Memo penceresini aç / kapat (özelleştirilebilir)",
         "sc.r2": "Seçili öğeyi yapıştır (çoklu seçimde birleştirir)",
         "sc.r3": "Düz metin olarak yapıştır",
@@ -234,9 +346,7 @@ cargo build --release</pre>
         "sc.r6": "İlk 9 öğeyi tek tuşla yapıştır"
       };
       const en = {};
-      document.querySelectorAll("[data-i18n]").forEach(el => {
-        en[el.dataset.i18n] = el.innerHTML;
-      });
+      document.querySelectorAll("[data-i18n]").forEach(el => { en[el.dataset.i18n] = el.innerHTML; });
       let lang = "en";
       document.getElementById("langToggle").addEventListener("click", () => {
         lang = lang === "en" ? "tr" : "en";
