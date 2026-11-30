@@ -1,11 +1,13 @@
-use crate::clipboard::write_clip_to_clipboard;
+use crate::clipboard::{
+    read_current_clipboard_text, sha256_text, write_clip_to_clipboard,
+    write_merged_text_to_clipboard,
+};
 use crate::config::{
     apply_autostart, images_dir, HotkeyBinding, QuickPasteModifier, Settings, ThemeMode,
     WindowPositionMode,
 };
 use crate::db::{now_unix, ClipItem, ClipKind, Database, FilterTab, Folder};
 use crate::paste::{hide_and_paste, register_global_hotkeys, test_register_hotkey};
-use std::collections::HashMap;
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -15,7 +17,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
     ID2D1SolidColorBrush, D2D1_BITMAP_PROPERTIES, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -30,15 +32,29 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::System::Memory::SetProcessWorkingSetSizeEx;
+use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetCursorPos, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetClientRect, GetCursorPos, GetSystemMetrics,
+    SetForegroundWindow, TrackPopupMenu, MF_POPUP, MF_SEPARATOR, MF_STRING, SM_CXSCREEN,
+    SM_CYSCREEN, SW_SHOWNORMAL, TPM_LEFTALIGN, TPM_RIGHTBUTTON, TPM_TOPALIGN,
 };
 
 pub const WIN_WIDTH: i32 = 860;
 pub const WIN_HEIGHT: i32 = 540;
+
+pub const IDM_CTX_PASTE: usize = 2001;
+pub const IDM_CTX_PLAIN: usize = 2002;
+pub const IDM_CTX_COPY: usize = 2003;
+pub const IDM_CTX_EDIT: usize = 2004;
+pub const IDM_CTX_PIN: usize = 2005;
+pub const IDM_CTX_DELETE: usize = 2006;
+pub const IDM_CTX_CLEAR_FOLDER: usize = 2007;
+pub const IDM_CTX_FOLDER_BASE: usize = 2100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordTarget {
@@ -63,6 +79,10 @@ enum UiAction {
     TogglePinSelected,
     DeleteSelected,
     AssignFolder(Option<i64>),
+    OpenUrl(String),
+    StartEditSelected,
+    SaveEdit,
+    CancelEdit,
     OpenSettings,
     CloseSettings,
     ToggleTheme,
@@ -139,13 +159,19 @@ pub struct AppState {
     pub items: Vec<ClipItem>,
     pub folders: Vec<Folder>,
     pub selected_idx: usize,
+    pub selected_indices: Vec<usize>,
     pub scroll_offset: usize,
     pub search_query: String,
+    pub search_cursor: usize,
+    pub search_select_all: bool,
     pub active_tab: FilterTab,
     pub prev_foreground: Option<HWND>,
     pub visible: bool,
     pub last_shown: Option<std::time::Instant>,
     pub show_settings: bool,
+    pub context_menu_open: bool,
+    pub editing_clip_id: Option<i64>,
+    pub edit_buffer: String,
     pub recording_key: Option<RecordTarget>,
     pub creating_folder: bool,
     pub new_folder_name: String,
@@ -228,6 +254,46 @@ pub fn format_relative_time(ts: i64) -> String {
     }
 }
 
+pub fn parse_hex_color(s: &str) -> Option<(u8, u8, u8)> {
+    let t = s.trim();
+    let hex = t.strip_prefix('#')?;
+    if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+        Some((r, g, b))
+    } else if hex.len() == 3 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
+        let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
+        let b = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+        Some((r, g, b))
+    } else {
+        None
+    }
+}
+
+pub fn try_pretty_json(s: &str) -> Option<String> {
+    let t = s.trim();
+    if !(t.starts_with('{') || t.starts_with('[')) {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(t).ok()?;
+    serde_json::to_string_pretty(&val).ok()
+}
+
+fn open_url_in_browser(url: &str) {
+    unsafe {
+        let _ = ShellExecuteW(
+            None,
+            PCWSTR(to_wide_null("open").as_ptr()),
+            PCWSTR(to_wide_null(url).as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+
 impl AppState {
     pub fn new(hwnd: HWND, db: Database, settings: Settings) -> Self {
         let d2d_factory: ID2D1Factory =
@@ -250,13 +316,19 @@ impl AppState {
             items: Vec::new(),
             folders: Vec::new(),
             selected_idx: 0,
+            selected_indices: Vec::new(),
             scroll_offset: 0,
             search_query: String::new(),
+            search_cursor: 0,
+            search_select_all: false,
             active_tab: FilterTab::All,
             prev_foreground: None,
             visible: false,
             last_shown: None,
             show_settings: false,
+            context_menu_open: false,
+            editing_clip_id: None,
+            edit_buffer: String::new(),
             recording_key: None,
             creating_folder: false,
             new_folder_name: String::new(),
@@ -317,10 +389,15 @@ impl AppState {
     pub fn prepare_show(&mut self, prev_fg: Option<HWND>) -> (i32, i32) {
         self.prev_foreground = prev_fg;
         self.search_query.clear();
+        self.search_cursor = 0;
+        self.search_select_all = false;
         self.show_settings = false;
+        self.editing_clip_id = None;
+        self.edit_buffer.clear();
         self.recording_key = None;
         self.creating_folder = false;
         self.selected_idx = 0;
+        self.selected_indices.clear();
         self.scroll_offset = 0;
         self.reload_data();
         self.visible = true;
@@ -363,7 +440,17 @@ impl AppState {
             }
         }
         self.visible = false;
-        self.cached_bitmap = None; // Release bitmap memory when hidden (<5 MB idle)
+        self.editing_clip_id = None;
+        self.cached_bitmap = None;
+        self.render_target = None; // Release D2D surface when hidden
+        unsafe {
+            let _ = SetProcessWorkingSetSizeEx(
+                GetCurrentProcess(),
+                usize::MAX,
+                usize::MAX,
+                Default::default(),
+            );
+        }
     }
 
     pub fn invalidate(&self) {
@@ -390,7 +477,8 @@ impl AppState {
         unsafe {
             let mut rc = RECT::default();
             let _ = GetClientRect(self.hwnd, &mut rc);
-            let props = D2D1_RENDER_TARGET_PROPERTIES::default();
+            let mut props = D2D1_RENDER_TARGET_PROPERTIES::default();
+            props.r#type = D2D1_RENDER_TARGET_TYPE_SOFTWARE;
             let hwnd_props = D2D1_HWND_RENDER_TARGET_PROPERTIES {
                 hwnd: self.hwnd,
                 pixelSize: D2D_SIZE_U {
@@ -453,9 +541,162 @@ impl AppState {
         };
         if write_clip_to_clipboard(self.hwnd, &item, plain_only) {
             let _ = self.db.touch_clip(item.id);
-            self.visible = false;
-            self.cached_bitmap = None;
+            self.prepare_hide();
             hide_and_paste(self.hwnd, self.prev_foreground);
+        }
+    }
+
+    pub fn paste_selected_or_merged(&mut self, plain_only: bool) {
+        if self.selected_indices.len() > 1 {
+            let mut indices = self.selected_indices.clone();
+            indices.sort_unstable();
+            indices.dedup();
+            let mut parts = Vec::new();
+            for i in indices {
+                if let Some(it) = self.items.get(i) {
+                    if !it.content_text.is_empty() {
+                        parts.push(it.content_text.clone());
+                    }
+                }
+            }
+            let merged = parts.join("\n");
+            if write_merged_text_to_clipboard(self.hwnd, &merged) {
+                self.prepare_hide();
+                hide_and_paste(self.hwnd, self.prev_foreground);
+            }
+        } else {
+            self.paste_index(self.selected_idx, plain_only);
+        }
+    }
+
+    pub fn start_edit_selected(&mut self) {
+        if let Some(item) = self.items.get(self.selected_idx) {
+            if item.kind != ClipKind::Image && item.kind != ClipKind::Files {
+                self.editing_clip_id = Some(item.id);
+                self.edit_buffer = item.content_text.clone();
+                self.invalidate();
+            }
+        }
+    }
+
+    pub fn save_edit(&mut self) {
+        if let Some(id) = self.editing_clip_id.take() {
+            let hash = sha256_text(&self.edit_buffer);
+            let _ = self.db.update_clip_text(id, &self.edit_buffer, &hash);
+            self.edit_buffer.clear();
+            self.reload_data();
+            self.status_message = Some("Öğe güncellendi.".into());
+            self.invalidate();
+        }
+    }
+
+    pub fn cancel_edit(&mut self) {
+        self.editing_clip_id = None;
+        self.edit_buffer.clear();
+        self.invalidate();
+    }
+
+    pub fn prepare_right_click(&mut self, x: f32, y: f32) -> bool {
+        if self.show_settings {
+            return false;
+        }
+        for h in &self.hit_rects {
+            if x >= h.rect.left && x <= h.rect.right && y >= h.rect.top && y <= h.rect.bottom {
+                if let UiAction::SelectItem(idx) = h.action {
+                    self.selected_idx = idx;
+                    if !self.selected_indices.contains(&idx) {
+                        self.selected_indices = vec![idx];
+                    }
+                    self.context_menu_open = true;
+                    self.invalidate();
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    pub fn show_item_context_menu(&self) {
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else {
+                return;
+            };
+            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_PASTE, PCWSTR(to_wide_null("Yapıştır (Enter)").as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_PLAIN, PCWSTR(to_wide_null("Düz Metin Yapıştır").as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_COPY, PCWSTR(to_wide_null("Sadece Panoya Kopyala").as_ptr()));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_EDIT, PCWSTR(to_wide_null("Düzenle (Ctrl+E)").as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_PIN, PCWSTR(to_wide_null("Sabitle / Kaldır").as_ptr()));
+
+            if !self.folders.is_empty() {
+                if let Ok(sub) = CreatePopupMenu() {
+                    for (i, f) in self.folders.iter().enumerate() {
+                        let _ = AppendMenuW(
+                            sub,
+                            MF_STRING,
+                            IDM_CTX_FOLDER_BASE + i,
+                            PCWSTR(to_wide_null(&format!("📁 {}", f.name)).as_ptr()),
+                        );
+                    }
+                    let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
+                    let _ = AppendMenuW(
+                        sub,
+                        MF_STRING,
+                        IDM_CTX_CLEAR_FOLDER,
+                        PCWSTR(to_wide_null("Klasörden Çıkar").as_ptr()),
+                    );
+                    let _ = AppendMenuW(
+                        menu,
+                        MF_POPUP,
+                        sub.0 as usize,
+                        PCWSTR(to_wide_null("Klasöre Taşı").as_ptr()),
+                    );
+                }
+            }
+
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_DELETE, PCWSTR(to_wide_null("Sil (Delete)").as_ptr()));
+
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let _ = SetForegroundWindow(self.hwnd);
+            let _ = TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                0,
+                self.hwnd,
+                None,
+            );
+            let _ = DestroyMenu(menu);
+        }
+    }
+
+    pub fn handle_context_command(&mut self, cmd: usize) {
+        match cmd {
+            IDM_CTX_PASTE => self.paste_selected_or_merged(false),
+            IDM_CTX_PLAIN => self.paste_selected_or_merged(true),
+            IDM_CTX_COPY => self.copy_selected_only(),
+            IDM_CTX_EDIT => self.start_edit_selected(),
+            IDM_CTX_PIN => self.toggle_pin_selected(),
+            IDM_CTX_DELETE => self.delete_selected(),
+            IDM_CTX_CLEAR_FOLDER => {
+                if let Some(item) = self.items.get(self.selected_idx) {
+                    let _ = self.db.set_clip_folder(item.id, None);
+                    self.reload_data();
+                    self.invalidate();
+                }
+            }
+            c if c >= IDM_CTX_FOLDER_BASE => {
+                let idx = c - IDM_CTX_FOLDER_BASE;
+                if let (Some(item), Some(folder)) = (self.items.get(self.selected_idx), self.folders.get(idx)) {
+                    let _ = self.db.set_clip_folder(item.id, Some(folder.id));
+                    self.reload_data();
+                    self.invalidate();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -526,19 +767,44 @@ impl AppState {
                 UiAction::SelectTab(tab) => {
                     self.active_tab = tab;
                     self.selected_idx = 0;
+                    self.selected_indices.clear();
                     self.scroll_offset = 0;
+                    self.editing_clip_id = None;
                     self.reload_data();
                     self.invalidate();
                 }
                 UiAction::SelectItem(idx) => {
-                    self.selected_idx = idx;
-                    if double_click {
+                    let ctrl = unsafe { (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
+                    let shift = unsafe { (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 };
+                    self.editing_clip_id = None;
+                    if ctrl {
+                        if let Some(pos) = self.selected_indices.iter().position(|&x| x == idx) {
+                            if self.selected_indices.len() > 1 {
+                                self.selected_indices.remove(pos);
+                            }
+                        } else {
+                            self.selected_indices.push(idx);
+                        }
+                        self.selected_idx = idx;
+                    } else if shift {
+                        let start = self.selected_idx.min(idx);
+                        let end = self.selected_idx.max(idx);
+                        self.selected_indices = (start..=end).collect();
+                    } else {
+                        self.selected_idx = idx;
+                        self.selected_indices = vec![idx];
+                    }
+                    if double_click && !ctrl && !shift {
                         self.paste_index(idx, false);
                     } else {
                         self.invalidate();
                     }
                 }
-                UiAction::PasteSelected(plain) => self.paste_index(self.selected_idx, plain),
+                UiAction::PasteSelected(plain) => self.paste_selected_or_merged(plain),
+                UiAction::OpenUrl(url) => open_url_in_browser(&url),
+                UiAction::StartEditSelected => self.start_edit_selected(),
+                UiAction::SaveEdit => self.save_edit(),
+                UiAction::CancelEdit => self.cancel_edit(),
                 UiAction::TogglePinSelected => self.toggle_pin_selected(),
                 UiAction::DeleteSelected => self.delete_selected(),
                 UiAction::AssignFolder(fid) => {
@@ -747,7 +1013,39 @@ impl AppState {
             }
         }
 
-        // 3. Settings modal open
+        // 3. Inline clip editing mode
+        if self.editing_clip_id.is_some() {
+            if ctrl && vk == 'S' as u32 {
+                self.save_edit();
+                return true;
+            }
+            if ctrl && vk == 'V' as u32 {
+                if let Some(txt) = read_current_clipboard_text(self.hwnd) {
+                    self.edit_buffer.push_str(&txt);
+                    self.invalidate();
+                }
+                return true;
+            }
+            match vk {
+                0x1B => {
+                    self.cancel_edit();
+                    return true;
+                }
+                0x0D => {
+                    self.edit_buffer.push('\n');
+                    self.invalidate();
+                    return true;
+                }
+                0x08 => {
+                    self.edit_buffer.pop();
+                    self.invalidate();
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+
+        // 4. Settings modal open
         if self.show_settings {
             if vk == 0x1B {
                 self.show_settings = false;
@@ -757,7 +1055,45 @@ impl AppState {
             return false;
         }
 
-        // 4. Quick paste 1..9
+        // 5. Search box Ctrl+A / Ctrl+V / Ctrl+E
+        if ctrl && !shift && !alt {
+            if vk == 'A' as u32 && !self.search_query.is_empty() {
+                self.search_select_all = true;
+                self.invalidate();
+                return true;
+            }
+            if vk == 'V' as u32 {
+                if let Some(txt) = read_current_clipboard_text(self.hwnd) {
+                    let clean: String = txt.chars().filter(|c| !c.is_control()).take(100).collect();
+                    if self.search_select_all {
+                        self.search_query = clean;
+                        self.search_cursor = self.search_query.chars().count();
+                        self.search_select_all = false;
+                    } else {
+                        let byte_idx = self
+                            .search_query
+                            .char_indices()
+                            .nth(self.search_cursor)
+                            .map(|(i, _)| i)
+                            .unwrap_or(self.search_query.len());
+                        self.search_query.insert_str(byte_idx, &clean);
+                        self.search_cursor += clean.chars().count();
+                    }
+                    self.selected_idx = 0;
+                    self.selected_indices.clear();
+                    self.scroll_offset = 0;
+                    self.reload_data();
+                    self.invalidate();
+                }
+                return true;
+            }
+            if vk == 'E' as u32 {
+                self.start_edit_selected();
+                return true;
+            }
+        }
+
+        // 6. Quick paste 1..9
         let quick_mod_ok = match self.settings.keybindings.quick_paste_modifier {
             QuickPasteModifier::Alt => alt && !ctrl,
             QuickPasteModifier::Ctrl => ctrl && !alt,
@@ -789,12 +1125,14 @@ impl AppState {
             return true;
         }
 
-        // 6. Standard navigation
+        // 6. Standard navigation & search cursor
         match vk {
             0x1B => {
                 // Esc
                 if !self.search_query.is_empty() {
                     self.search_query.clear();
+                    self.search_cursor = 0;
+                    self.search_select_all = false;
                     self.reload_data();
                     self.invalidate();
                 } else {
@@ -812,13 +1150,33 @@ impl AppState {
             }
             0x0D => {
                 // Enter
-                self.paste_index(self.selected_idx, false);
+                self.paste_selected_or_merged(false);
+                true
+            }
+            0x25 => {
+                // Left
+                self.search_select_all = false;
+                if self.search_cursor > 0 {
+                    self.search_cursor -= 1;
+                    self.invalidate();
+                }
+                true
+            }
+            0x27 => {
+                // Right
+                self.search_select_all = false;
+                let len = self.search_query.chars().count();
+                if self.search_cursor < len {
+                    self.search_cursor += 1;
+                    self.invalidate();
+                }
                 true
             }
             0x26 => {
                 // Up
                 if self.selected_idx > 0 {
                     self.selected_idx -= 1;
+                    self.selected_indices = vec![self.selected_idx];
                     if self.selected_idx < self.scroll_offset {
                         self.scroll_offset = self.selected_idx;
                     }
@@ -830,6 +1188,7 @@ impl AppState {
                 // Down
                 if self.selected_idx + 1 < self.items.len() {
                     self.selected_idx += 1;
+                    self.selected_indices = vec![self.selected_idx];
                     let visible_rows = 6usize;
                     if self.selected_idx >= self.scroll_offset + visible_rows {
                         self.scroll_offset = self.selected_idx + 1 - visible_rows;
@@ -841,8 +1200,18 @@ impl AppState {
             0x08 => {
                 // Backspace
                 if !self.search_query.is_empty() {
-                    self.search_query.pop();
+                    if self.search_select_all || ctrl {
+                        self.search_query.clear();
+                        self.search_cursor = 0;
+                        self.search_select_all = false;
+                    } else if self.search_cursor > 0 {
+                        let mut chars: Vec<char> = self.search_query.chars().collect();
+                        chars.remove(self.search_cursor - 1);
+                        self.search_query = chars.into_iter().collect();
+                        self.search_cursor -= 1;
+                    }
                     self.selected_idx = 0;
+                    self.selected_indices.clear();
                     self.scroll_offset = 0;
                     self.reload_data();
                     self.invalidate();
@@ -860,6 +1229,11 @@ impl AppState {
         if ch.is_control() {
             return;
         }
+        if self.editing_clip_id.is_some() {
+            self.edit_buffer.push(ch);
+            self.invalidate();
+            return;
+        }
         if self.creating_folder {
             if self.new_folder_name.chars().count() < 24 {
                 self.new_folder_name.push(ch);
@@ -867,8 +1241,21 @@ impl AppState {
             }
             return;
         }
-        self.search_query.push(ch);
+        if self.search_select_all {
+            self.search_query.clear();
+            self.search_cursor = 0;
+            self.search_select_all = false;
+        }
+        let byte_idx = self
+            .search_query
+            .char_indices()
+            .nth(self.search_cursor)
+            .map(|(i, _)| i)
+            .unwrap_or(self.search_query.len());
+        self.search_query.insert(byte_idx, ch);
+        self.search_cursor += 1;
         self.selected_idx = 0;
+        self.selected_indices.clear();
         self.scroll_offset = 0;
         self.reload_data();
         self.invalidate();
@@ -960,10 +1347,37 @@ impl AppState {
             let search_label = if self.creating_folder {
                 format!("Yeni Klasör Adı: {}_  (Enter: Kaydet, Esc: İptal)", self.new_folder_name)
             } else if self.search_query.is_empty() {
-                "Ara... (metin, kod, kaynak uygulama)".to_string()
+                "Ara... (Ctrl+V yapıştır, Ctrl+A seç, ↑↓ gezin)".to_string()
+            } else if self.search_select_all {
+                format!("[{}]", self.search_query)
             } else {
-                format!("{}|", self.search_query)
+                let mut out = String::new();
+                for (i, ch) in self.search_query.chars().enumerate() {
+                    if i == self.search_cursor {
+                        out.push('|');
+                    }
+                    out.push(ch);
+                }
+                if self.search_cursor >= self.search_query.chars().count() {
+                    out.push('|');
+                }
+                out
             };
+            if self.search_select_all && !self.search_query.is_empty() {
+                rt.FillRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left: search_rect.left + 10.0,
+                            top: search_rect.top + 6.0,
+                            right: search_rect.right - 34.0,
+                            bottom: search_rect.bottom - 6.0,
+                        },
+                        radiusX: 4.0,
+                        radiusY: 4.0,
+                    },
+                    &b_accent_soft,
+                );
+            }
             let search_brush = if self.search_query.is_empty() && !self.creating_folder {
                 &b_muted
             } else {
@@ -1174,10 +1588,11 @@ impl AppState {
                     let card_rect = D2D_RECT_F {
                         left: 16.0,
                         top: ry,
-                        right: split_x - 10.0,
+                        right: split_x - 14.0,
                         bottom: ry + row_h,
                     };
-                    let is_sel = idx == self.selected_idx;
+                    let is_sel =
+                        idx == self.selected_idx || self.selected_indices.contains(&idx);
                     let is_hov = self.hover_idx == Some(idx);
                     let card_bg = if is_sel {
                         &b_sel
@@ -1207,22 +1622,44 @@ impl AppState {
                         None,
                     );
 
-                    // Badge
+                    // Badge (or color swatch if hex color)
                     let badge_r = D2D_RECT_F {
                         left: card_rect.left + 10.0,
                         top: card_rect.top + 10.0,
                         right: card_rect.left + 52.0,
                         bottom: card_rect.top + 28.0,
                     };
-                    Self::draw_pill(
-                        &rt,
-                        &self.fmt_center,
-                        badge_r,
-                        item.kind.badge_label(),
-                        &b_accent_soft,
-                        &b_accent_soft,
-                        &b_accent,
-                    );
+                    if let Some((cr, cg, cb)) = parse_hex_color(&item.content_text) {
+                        let b_swatch = rt.CreateSolidColorBrush(&rgba(cr, cg, cb, 1.0), None).unwrap();
+                        rt.FillRoundedRectangle(
+                            &D2D1_ROUNDED_RECT {
+                                rect: badge_r,
+                                radiusX: 5.0,
+                                radiusY: 5.0,
+                            },
+                            &b_swatch,
+                        );
+                        rt.DrawRoundedRectangle(
+                            &D2D1_ROUNDED_RECT {
+                                rect: badge_r,
+                                radiusX: 5.0,
+                                radiusY: 5.0,
+                            },
+                            &b_border,
+                            1.0,
+                            None,
+                        );
+                    } else {
+                        Self::draw_pill(
+                            &rt,
+                            &self.fmt_center,
+                            badge_r,
+                            item.kind.badge_label(),
+                            &b_accent_soft,
+                            &b_accent_soft,
+                            &b_accent,
+                        );
+                    }
 
                     // Preview text line
                     let title_x = badge_r.right + 8.0;
@@ -1294,6 +1731,31 @@ impl AppState {
                         action: UiAction::SelectItem(idx),
                     });
                 }
+
+                // Visible vertical scrollbar
+                if self.items.len() > visible_rows {
+                    let track_top = body_top;
+                    let track_bot = body_bottom - 4.0;
+                    let track_h = track_bot - track_top;
+                    let thumb_h = ((visible_rows as f32 / self.items.len() as f32) * track_h)
+                        .clamp(24.0, track_h);
+                    let max_scroll = (self.items.len() - visible_rows) as f32;
+                    let ratio = (self.scroll_offset as f32 / max_scroll).clamp(0.0, 1.0);
+                    let thumb_y = track_top + ratio * (track_h - thumb_h);
+                    rt.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: D2D_RECT_F {
+                                left: split_x - 8.0,
+                                top: thumb_y,
+                                right: split_x - 3.0,
+                                bottom: thumb_y + thumb_h,
+                            },
+                            radiusX: 2.5,
+                            radiusY: 2.5,
+                        },
+                        &b_border,
+                    );
+                }
             }
 
             // Right preview panel
@@ -1322,8 +1784,162 @@ impl AppState {
                 None,
             );
 
-            if let Some(item) = self.items.get(self.selected_idx).cloned() {
-                let content_rect = D2D_RECT_F {
+            if self.editing_clip_id.is_some() {
+                // Inline Edit Mode
+                rt.DrawText(
+                    &to_wide("✏️ Düzenleme Modu (Ctrl+S: Kaydet · Esc: İptal)"),
+                    &self.fmt_ui_bold,
+                    &D2D_RECT_F {
+                        left: prev_rect.left + 14.0,
+                        top: prev_rect.top + 12.0,
+                        right: prev_rect.right - 14.0,
+                        bottom: prev_rect.top + 34.0,
+                    },
+                    &b_accent,
+                    Default::default(),
+                    Default::default(),
+                );
+                let edit_box = D2D_RECT_F {
+                    left: prev_rect.left + 14.0,
+                    top: prev_rect.top + 40.0,
+                    right: prev_rect.right - 14.0,
+                    bottom: prev_rect.bottom - 52.0,
+                };
+                rt.FillRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: edit_box,
+                        radiusX: 6.0,
+                        radiusY: 6.0,
+                    },
+                    &b_hover,
+                );
+                rt.DrawRoundedRectangle(
+                    &D2D1_ROUNDED_RECT {
+                        rect: edit_box,
+                        radiusX: 6.0,
+                        radiusY: 6.0,
+                    },
+                    &b_accent,
+                    1.2,
+                    None,
+                );
+                let edit_disp = format!("{}|", self.edit_buffer);
+                rt.DrawText(
+                    &to_wide(&edit_disp),
+                    &self.fmt_mono,
+                    &D2D_RECT_F {
+                        left: edit_box.left + 8.0,
+                        top: edit_box.top + 8.0,
+                        right: edit_box.right - 8.0,
+                        bottom: edit_box.bottom - 8.0,
+                    },
+                    &b_text,
+                    Default::default(),
+                    Default::default(),
+                );
+
+                let by = prev_rect.bottom - 42.0;
+                let save_r = D2D_RECT_F {
+                    left: prev_rect.left + 14.0,
+                    top: by,
+                    right: prev_rect.left + 134.0,
+                    bottom: by + 28.0,
+                };
+                Self::draw_pill(
+                    &rt,
+                    &self.fmt_center,
+                    save_r,
+                    "Kaydet (Ctrl+S)",
+                    &b_accent,
+                    &b_accent,
+                    &b_text,
+                );
+                hits.push(HitRect {
+                    rect: save_r,
+                    action: UiAction::SaveEdit,
+                });
+
+                let cancel_r = D2D_RECT_F {
+                    left: prev_rect.left + 142.0,
+                    top: by,
+                    right: prev_rect.left + 226.0,
+                    bottom: by + 28.0,
+                };
+                Self::draw_pill(
+                    &rt,
+                    &self.fmt_center,
+                    cancel_r,
+                    "İptal (Esc)",
+                    &b_surface,
+                    &b_border,
+                    &b_text,
+                );
+                hits.push(HitRect {
+                    rect: cancel_r,
+                    action: UiAction::CancelEdit,
+                });
+            } else if self.selected_indices.len() > 1 {
+                // Multi-select Merge Preview
+                let mut indices = self.selected_indices.clone();
+                indices.sort_unstable();
+                indices.dedup();
+                let merged: String = indices
+                    .iter()
+                    .filter_map(|&i| self.items.get(i))
+                    .map(|it| it.preview_line.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                rt.DrawText(
+                    &to_wide(&format!(
+                        "🔗 {} öğe seçili (Ctrl+Tık / Shift+Tık)",
+                        indices.len()
+                    )),
+                    &self.fmt_ui_bold,
+                    &D2D_RECT_F {
+                        left: prev_rect.left + 14.0,
+                        top: prev_rect.top + 14.0,
+                        right: prev_rect.right - 14.0,
+                        bottom: prev_rect.top + 36.0,
+                    },
+                    &b_accent,
+                    Default::default(),
+                    Default::default(),
+                );
+                rt.DrawText(
+                    &to_wide(&merged),
+                    &self.fmt_mono,
+                    &D2D_RECT_F {
+                        left: prev_rect.left + 14.0,
+                        top: prev_rect.top + 44.0,
+                        right: prev_rect.right - 14.0,
+                        bottom: prev_rect.bottom - 52.0,
+                    },
+                    &b_text,
+                    Default::default(),
+                    Default::default(),
+                );
+                let by = prev_rect.bottom - 42.0;
+                let btn_merge = D2D_RECT_F {
+                    left: prev_rect.left + 14.0,
+                    top: by,
+                    right: prev_rect.left + 178.0,
+                    bottom: by + 28.0,
+                };
+                Self::draw_pill(
+                    &rt,
+                    &self.fmt_center,
+                    btn_merge,
+                    "Birleştir & Yapıştır ↵",
+                    &b_accent,
+                    &b_accent,
+                    &b_text,
+                );
+                hits.push(HitRect {
+                    rect: btn_merge,
+                    action: UiAction::PasteSelected(true),
+                });
+            } else if let Some(item) = self.items.get(self.selected_idx).cloned() {
+                let mut content_rect = D2D_RECT_F {
                     left: prev_rect.left + 14.0,
                     top: prev_rect.top + 14.0,
                     right: prev_rect.right - 14.0,
@@ -1354,14 +1970,46 @@ impl AppState {
                         );
                     }
                 } else {
+                    if let Some((cr, cg, cb)) = parse_hex_color(&item.content_text) {
+                        let b_swatch = rt.CreateSolidColorBrush(&rgba(cr, cg, cb, 1.0), None).unwrap();
+                        let swatch_r = D2D_RECT_F {
+                            left: content_rect.left,
+                            top: content_rect.top,
+                            right: content_rect.right,
+                            bottom: content_rect.top + 54.0,
+                        };
+                        rt.FillRoundedRectangle(
+                            &D2D1_ROUNDED_RECT {
+                                rect: swatch_r,
+                                radiusX: 8.0,
+                                radiusY: 8.0,
+                            },
+                            &b_swatch,
+                        );
+                        rt.DrawRoundedRectangle(
+                            &D2D1_ROUNDED_RECT {
+                                rect: swatch_r,
+                                radiusX: 8.0,
+                                radiusY: 8.0,
+                            },
+                            &b_border,
+                            1.0,
+                            None,
+                        );
+                        content_rect.top += 66.0;
+                    }
+
+                    let pretty_json = try_pretty_json(&item.content_text);
                     let display_text = if item.kind == ClipKind::Files {
                         item.file_paths
                             .clone()
                             .unwrap_or_else(|| item.content_text.clone())
+                    } else if let Some(ref pj) = pretty_json {
+                        pj.chars().take(2500).collect()
                     } else {
                         item.content_text.chars().take(2500).collect()
                     };
-                    let fmt = if item.kind == ClipKind::Code {
+                    let fmt = if item.kind == ClipKind::Code || pretty_json.is_some() {
                         &self.fmt_mono
                     } else {
                         &self.fmt_ui
@@ -1410,7 +2058,7 @@ impl AppState {
                 let btn_paste = D2D_RECT_F {
                     left: bx,
                     top: by,
-                    right: bx + 94.0,
+                    right: bx + 84.0,
                     bottom: by + bh,
                 };
                 Self::draw_pill(
@@ -1426,12 +2074,12 @@ impl AppState {
                     rect: btn_paste,
                     action: UiAction::PasteSelected(false),
                 });
-                bx += 100.0;
+                bx += 90.0;
 
                 let btn_plain = D2D_RECT_F {
                     left: bx,
                     top: by,
-                    right: bx + 84.0,
+                    right: bx + 72.0,
                     bottom: by + bh,
                 };
                 Self::draw_pill(
@@ -1447,12 +2095,56 @@ impl AppState {
                     rect: btn_plain,
                     action: UiAction::PasteSelected(true),
                 });
-                bx += 90.0;
+                bx += 78.0;
+
+                if item.kind == ClipKind::Link {
+                    let btn_open = D2D_RECT_F {
+                        left: bx,
+                        top: by,
+                        right: bx + 54.0,
+                        bottom: by + bh,
+                    };
+                    Self::draw_pill(
+                        &rt,
+                        &self.fmt_center,
+                        btn_open,
+                        "🌐 Aç",
+                        &b_surface,
+                        &b_border,
+                        &b_accent,
+                    );
+                    hits.push(HitRect {
+                        rect: btn_open,
+                        action: UiAction::OpenUrl(item.content_text.trim().to_string()),
+                    });
+                    bx += 60.0;
+                } else if item.kind != ClipKind::Image && item.kind != ClipKind::Files {
+                    let btn_edit = D2D_RECT_F {
+                        left: bx,
+                        top: by,
+                        right: bx + 64.0,
+                        bottom: by + bh,
+                    };
+                    Self::draw_pill(
+                        &rt,
+                        &self.fmt_center,
+                        btn_edit,
+                        "✏️ Düzenle",
+                        &b_surface,
+                        &b_border,
+                        &b_text,
+                    );
+                    hits.push(HitRect {
+                        rect: btn_edit,
+                        action: UiAction::StartEditSelected,
+                    });
+                    bx += 70.0;
+                }
 
                 let btn_pin = D2D_RECT_F {
                     left: bx,
                     top: by,
-                    right: bx + 70.0,
+                    right: bx + 64.0,
                     bottom: by + bh,
                 };
                 Self::draw_pill(
@@ -1468,7 +2160,7 @@ impl AppState {
                     rect: btn_pin,
                     action: UiAction::TogglePinSelected,
                 });
-                bx += 76.0;
+                bx += 70.0;
 
                 // Cycle folder assignment button if folders exist
                 if !self.folders.is_empty() {
@@ -1826,7 +2518,6 @@ impl AppState {
         }
 
         self.hit_rects = hits;
-        let _ = HashMap::<i32, i32>::new();
     }
 
     unsafe fn draw_pill(
@@ -1864,5 +2555,22 @@ impl AppState {
             Default::default(),
             Default::default(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_hex_color_and_pretty_json() {
+        assert_eq!(parse_hex_color("#4F8CFF"), Some((79, 140, 255)));
+        assert_eq!(parse_hex_color("#f0a"), Some((255, 0, 170)));
+        assert_eq!(parse_hex_color("not a color"), None);
+
+        let pretty = try_pretty_json("{\"a\":1,\"b\":[2,3]}").unwrap();
+        assert!(pretty.contains("\n"));
+        assert!(pretty.contains("\"a\": 1"));
+        assert!(try_pretty_json("hello world").is_none());
     }
 }

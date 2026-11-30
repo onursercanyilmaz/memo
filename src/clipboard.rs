@@ -49,6 +49,36 @@ fn sha256_hex(bytes: &[u8]) -> String {
     s
 }
 
+pub fn sha256_text(text: &str) -> String {
+    sha256_hex(format!("text:{}", text).as_bytes())
+}
+
+pub fn read_current_clipboard_text(hwnd: HWND) -> Option<String> {
+    if !open_clipboard_with_retry(hwnd) {
+        return None;
+    }
+    let text = read_utf16_clipboard(CF_UNICODETEXT.0 as u32);
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    text
+}
+
+pub fn write_merged_text_to_clipboard(hwnd: HWND, text: &str) -> bool {
+    if !open_clipboard_with_retry(hwnd) {
+        return false;
+    }
+    mark_ignore_next_update();
+    unsafe {
+        let _ = EmptyClipboard();
+    }
+    set_utf16_clipboard(CF_UNICODETEXT.0 as u32, text);
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    true
+}
+
 pub fn active_process_name() -> String {
     unsafe {
         let hwnd = GetForegroundWindow();

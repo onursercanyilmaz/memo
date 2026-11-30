@@ -428,6 +428,17 @@ impl Database {
         Ok(())
     }
 
+    pub fn update_clip_text(&self, id: i64, new_text: &str, new_hash: &str) -> SqlResult<()> {
+        let now = now_unix();
+        let kind = detect_text_kind(new_text);
+        let preview = make_preview_line(new_text, 120);
+        self.conn.execute(
+            "UPDATE clips SET content_text = ?1, preview_line = ?2, kind = ?3, content_hash = ?4, updated_at = ?5 WHERE id = ?6",
+            params![new_text, preview, kind.as_str(), new_hash, now, id],
+        )?;
+        Ok(())
+    }
+
     pub fn list_folders(&self) -> SqlResult<Vec<Folder>> {
         let mut stmt = self
             .conn
@@ -681,6 +692,11 @@ mod tests {
         let (total, pinned) = db.stats();
         assert_eq!(total, 2);
         assert_eq!(pinned, 0);
+
+        db.update_clip_text(id_tr, "https://docs.rs", "hash_new").unwrap();
+        let updated = db.query_clips("docs.rs", FilterTab::Link, 10, 0).unwrap();
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].id, id_tr);
     }
 
     #[test]

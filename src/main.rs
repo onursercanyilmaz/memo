@@ -236,6 +236,15 @@ unsafe extern "system" fn wnd_proc(
                 IDM_EXIT => {
                     let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
                 }
+                c if c >= 2001 && c <= 2200 => {
+                    APP.with(|cell| {
+                        if let Ok(mut guard) = cell.try_borrow_mut() {
+                            if let Some(ref mut app) = *guard {
+                                app.handle_context_command(c);
+                            }
+                        }
+                    });
+                }
                 _ => {}
             }
             LRESULT(0)
@@ -254,7 +263,11 @@ unsafe extern "system" fn wnd_proc(
                                 .last_shown
                                 .map(|t| t.elapsed() > std::time::Duration::from_millis(200))
                                 .unwrap_or(true);
-                            if app.visible && app.recording_key.is_none() && grace_over {
+                            if app.visible
+                                && app.recording_key.is_none()
+                                && !app.context_menu_open
+                                && grace_over
+                            {
                                 app.prepare_hide();
                                 return true;
                             }
@@ -351,6 +364,34 @@ unsafe extern "system" fn wnd_proc(
                     }
                 }
             });
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            let (x, y) = get_xy(lparam);
+            let show_menu = APP.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(ref mut app) = *guard {
+                        return app.prepare_right_click(x, y);
+                    }
+                }
+                false
+            });
+            if show_menu {
+                APP.with(|cell| {
+                    if let Ok(guard) = cell.try_borrow() {
+                        if let Some(ref app) = *guard {
+                            app.show_item_context_menu();
+                        }
+                    }
+                });
+                APP.with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        if let Some(ref mut app) = *guard {
+                            app.context_menu_open = false;
+                        }
+                    }
+                });
+            }
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
