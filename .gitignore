@@ -1,5 +1,7 @@
 # Rust build outputs
 /target/
+/dist/
+node_modules/
 **/*.rs.bk
 *.pdb
 

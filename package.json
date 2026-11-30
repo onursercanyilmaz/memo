@@ -1,0 +1,31 @@
+{
+  "name": "memo-clipboard",
+  "version": "0.2.0",
+  "description": "Ultra-lightweight, native Windows clipboard manager written in pure Rust + Direct2D",
+  "main": "bin/memo.js",
+  "bin": {
+    "memo": "bin/memo.js"
+  },
+  "scripts": {
+    "start": "node bin/memo.js",
+    "build": "cargo build --release",
+    "test": "cargo test",
+    "install:windows": "powershell -ExecutionPolicy Bypass -File scripts/install.ps1"
+  },
+  "keywords": [
+    "clipboard",
+    "clipboard-manager",
+    "rust",
+    "windows",
+    "direct2d",
+    "ditto-alternative",
+    "productivity"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "os": [
+    "win32"
+  ]
+}
