@@ -21,7 +21,9 @@ Stop-Process -Name memo -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 300
 
 $InstalledExe = Join-Path $InstallDir "memo.exe"
+$InstalledIco = Join-Path $InstallDir "memo.ico"
 Copy-Item -Path $ExeSource -Destination $InstalledExe -Force
+Copy-Item -Path (Join-Path $RepoRoot "assets\memo.ico") -Destination $InstalledIco -Force
 
 $WshShell = New-Object -ComObject WScript.Shell
 
@@ -30,7 +32,7 @@ $DesktopPath = [Environment]::GetFolderPath("Desktop")
 $DesktopShortcut = $WshShell.CreateShortcut((Join-Path $DesktopPath "Memo.lnk"))
 $DesktopShortcut.TargetPath = $InstalledExe
 $DesktopShortcut.WorkingDirectory = $InstallDir
-$DesktopShortcut.IconLocation = "$InstalledExe,0"
+$DesktopShortcut.IconLocation = "$InstalledIco,0"
 $DesktopShortcut.Description = "Memo - Ultra-Lightweight Rust Clipboard Manager"
 $DesktopShortcut.Save()
 
@@ -39,9 +41,12 @@ $StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
 $StartShortcut = $WshShell.CreateShortcut((Join-Path $StartMenuDir "Memo.lnk"))
 $StartShortcut.TargetPath = $InstalledExe
 $StartShortcut.WorkingDirectory = $InstallDir
-$StartShortcut.IconLocation = "$InstalledExe,0"
+$StartShortcut.IconLocation = "$InstalledIco,0"
 $StartShortcut.Description = "Memo - Ultra-Lightweight Rust Clipboard Manager"
 $StartShortcut.Save()
+
+# Refresh Windows icon cache so Taskbar & Desktop show the icon immediately
+try { ie4uinit.exe -show } catch {}
 
 if ($Autostart) {
     Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "MemoClipboard" -Value "`"$InstalledExe`""

@@ -52,7 +52,6 @@ fn render_logo(size: u32) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
             let px = (x as f32 + 0.5) / s;
             let py = (y as f32 + 0.5) / s;
 
-            // 1. Squircle background with indigo-blue gradient
             let d_bg = rounded_rect_sdf(px, py, 0.06, 0.06, 0.94, 0.94, 0.22);
             let aa_bg = (0.5 - d_bg * s).clamp(0.0, 1.0);
             if aa_bg > 0.0 {
@@ -63,28 +62,24 @@ fn render_logo(size: u32) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
                 blend_pixel(img.get_pixel_mut(x, y), r, g, b, aa_bg);
             }
 
-            // 2. Back layered card (subtle translucent white)
             let d_back = rounded_rect_sdf(px, py, 0.26, 0.19, 0.80, 0.77, 0.08);
             let aa_back = (0.5 - d_back * s).clamp(0.0, 1.0);
             if aa_back > 0.0 {
                 blend_pixel(img.get_pixel_mut(x, y), 255, 255, 255, aa_back * 0.28);
             }
 
-            // 3. Front clipboard card (crisp white)
             let d_card = rounded_rect_sdf(px, py, 0.20, 0.25, 0.74, 0.83, 0.08);
             let aa_card = (0.5 - d_card * s).clamp(0.0, 1.0);
             if aa_card > 0.0 {
                 blend_pixel(img.get_pixel_mut(x, y), 248, 250, 255, aa_card);
             }
 
-            // 4. Top clipboard clip pill
             let d_clip = rounded_rect_sdf(px, py, 0.36, 0.20, 0.58, 0.30, 0.045);
             let aa_clip = (0.5 - d_clip * s).clamp(0.0, 1.0);
             if aa_clip > 0.0 {
                 blend_pixel(img.get_pixel_mut(x, y), 30, 58, 138, aa_clip);
             }
 
-            // 5. Bold 'M' glyph inside the front card
             let stroke = 0.042;
             let d1 = dist_to_segment(px, py, 0.32, 0.69, 0.32, 0.43);
             let d2 = dist_to_segment(px, py, 0.32, 0.43, 0.47, 0.58);
@@ -114,40 +109,68 @@ fn encode_png(img: &ImageBuffer<Rgba<u8>, Vec<u8>>) -> Vec<u8> {
     out
 }
 
+/// Standard 32-bit BGRA DIB + 1-bit AND mask for universal Windows ICO compatibility
+fn encode_ico_bmp(img: &ImageBuffer<Rgba<u8>, Vec<u8>>) -> Vec<u8> {
+    let w = img.width();
+    let h = img.height();
+    let mask_stride = (((w + 31) / 32) * 4) as usize;
+    let mut out = Vec::with_capacity(40 + (w * h * 4) as usize + mask_stride * h as usize);
+
+    // BITMAPINFOHEADER (40 bytes) — biHeight is 2 * h (XOR + AND mask)
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(w as i32).to_le_bytes());
+    out.extend_from_slice(&((h * 2) as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // planes
+    out.extend_from_slice(&32u16.to_le_bytes()); // bpp
+    out.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    out.extend_from_slice(&((w * h * 4) as u32).to_le_bytes());
+    out.extend_from_slice(&[0u8; 16]);
+
+    // Bottom-up BGRA pixels
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let p = img.get_pixel(x, y);
+            out.push(p[2]);
+            out.push(p[1]);
+            out.push(p[0]);
+            out.push(p[3]);
+        }
+    }
+    // 1-bit AND mask (bottom-up, 0 = opaque/alpha-blended)
+    out.resize(out.len() + mask_stride * h as usize, 0);
+    out
+}
+
 fn main() {
     fs::create_dir_all("assets").unwrap();
 
-    // Save 256x256 PNG
     let logo_256 = render_logo(256);
-    let png_256 = encode_png(&logo_256);
-    fs::write("assets/memo.png", &png_256).unwrap();
+    fs::write("assets/memo.png", encode_png(&logo_256)).unwrap();
 
-    // Build multi-resolution PNG-compressed ICO (16, 32, 48, 256)
-    let sizes = [16u32, 32, 48, 256];
-    let mut pngs: Vec<(u32, Vec<u8>)> = Vec::new();
-    for sz in sizes {
-        let img = render_logo(sz);
-        pngs.push((sz, encode_png(&img)));
-    }
+    let frames = [
+        (16u32, encode_ico_bmp(&render_logo(16))),
+        (32u32, encode_ico_bmp(&render_logo(32))),
+        (48u32, encode_ico_bmp(&render_logo(48))),
+        (256u32, encode_png(&logo_256)),
+    ];
 
     let mut ico = BufWriter::new(File::create("assets/memo.ico").unwrap());
-    // ICONDIR: reserved(2)=0, type(2)=1, count(2)
     ico.write_all(&0u16.to_le_bytes()).unwrap();
     ico.write_all(&1u16.to_le_bytes()).unwrap();
-    ico.write_all(&(pngs.len() as u16).to_le_bytes()).unwrap();
+    ico.write_all(&(frames.len() as u16).to_le_bytes()).unwrap();
 
-    let mut offset = 6u32 + (pngs.len() as u32) * 16;
-    for (sz, data) in &pngs {
+    let mut offset = 6u32 + (frames.len() as u32) * 16;
+    for (sz, data) in &frames {
         let dim = if *sz >= 256 { 0u8 } else { *sz as u8 };
-        ico.write_all(&[dim, dim, 0, 0]).unwrap(); // width, height, colorCount, reserved
-        ico.write_all(&1u16.to_le_bytes()).unwrap(); // planes
-        ico.write_all(&32u16.to_le_bytes()).unwrap(); // bpp
+        ico.write_all(&[dim, dim, 0, 0]).unwrap();
+        ico.write_all(&1u16.to_le_bytes()).unwrap();
+        ico.write_all(&32u16.to_le_bytes()).unwrap();
         ico.write_all(&(data.len() as u32).to_le_bytes()).unwrap();
         ico.write_all(&offset.to_le_bytes()).unwrap();
         offset += data.len() as u32;
     }
-    for (_, data) in &pngs {
+    for (_, data) in &frames {
         ico.write_all(data).unwrap();
     }
-    println!("Generated assets/memo.png and assets/memo.ico");
+    println!("Generated standard DIB+PNG assets/memo.ico and assets/memo.png");
 }

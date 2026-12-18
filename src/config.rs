@@ -32,6 +32,7 @@ pub enum ThemeMode {
 }
 
 impl ThemeMode {
+    #[allow(dead_code)]
     pub const ALL: [ThemeMode; 6] = [
         ThemeMode::Dark,
         ThemeMode::Light,
@@ -57,6 +58,7 @@ impl ThemeMode {
         }
     }
 
+    #[allow(dead_code)]
     pub fn label(self, is_tr: bool) -> &'static str {
         match (self, is_tr) {
             (ThemeMode::Dark, false) => "🌌 Midnight",

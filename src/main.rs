@@ -50,8 +50,8 @@ mod win_app {
         HWND_TOPMOST, IDC_ARROW, MSG, SWP_SHOWWINDOW, SW_HIDE, WA_INACTIVE, WM_ACTIVATE, WM_APP,
         WM_CHAR, WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_HOTKEY,
         WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-        WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW,
+        WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     const WM_HIDE_WINDOW: u32 = WM_APP + 2;
@@ -512,8 +512,8 @@ pub fn run() {
         RegisterClassExW(&wc);
 
         let title = to_wide_null("Memo");
-        let _hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_APPWINDOW,
             PCWSTR(class_name.as_ptr()),
             PCWSTR(title.as_ptr()),
             WS_POPUP,
@@ -527,6 +527,8 @@ pub fn run() {
             None,
         )
         .expect("Pencere oluşturulamadı");
+        let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(1), LPARAM(hicon.0 as isize));
+        let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(0), LPARAM(hicon.0 as isize));
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
