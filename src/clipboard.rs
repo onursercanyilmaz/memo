@@ -1,5 +1,5 @@
 use crate::config::{images_dir, Settings};
-use crate::db::{detect_text_kind, ClipItem, ClipKind, NewClip};
+use crate::db::{detect_text_kind, expand_snippet_variables, ClipItem, ClipKind, NewClip};
 use image::{ImageBuffer, ImageEncoder, Rgba};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
@@ -599,8 +599,9 @@ pub fn write_clip_to_clipboard(hwnd: HWND, item: &ClipItem, plain_only: bool) ->
             }
         }
         _ => {
-            set_utf16_clipboard(CF_UNICODETEXT.0 as u32, &item.content_text);
-            if !plain_only {
+            let final_text = expand_snippet_variables(&item.content_text);
+            set_utf16_clipboard(CF_UNICODETEXT.0 as u32, &final_text);
+            if !plain_only && final_text == item.content_text {
                 if let Some(ref html) = item.html_data {
                     let fmt_html = unsafe {
                         RegisterClipboardFormatW(PCWSTR(to_wide_null("HTML Format").as_ptr()))

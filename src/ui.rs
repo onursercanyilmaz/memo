@@ -3,10 +3,12 @@ use crate::clipboard::{
     write_merged_text_to_clipboard,
 };
 use crate::config::{
-    apply_autostart, images_dir, HotkeyBinding, QuickPasteModifier, Settings, ThemeMode,
-    WindowPositionMode,
+    app_data_dir, apply_autostart, images_dir, HotkeyBinding, QuickPasteModifier, Settings,
+    ThemeMode, WindowPositionMode,
 };
-use crate::db::{now_unix, ClipItem, ClipKind, Database, FilterTab, Folder};
+use crate::db::{
+    has_snippet_variables, now_unix, ClipItem, ClipKind, Database, FilterTab, Folder,
+};
 use crate::paste::{hide_and_paste, register_global_hotkeys, test_register_hotkey};
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
@@ -96,6 +98,8 @@ enum UiAction {
     CycleRetentionDays,
     ToggleAutostart,
     TogglePaused,
+    ExportBackup,
+    ImportBackup,
     ClearSearch,
     DeleteFolder(i64),
 }
@@ -240,6 +244,7 @@ pub struct AppState {
     pub context_menu_open: bool,
     pub editing_clip_id: Option<i64>,
     pub edit_buffer: String,
+    pub edit_cursor: usize,
     pub recording_key: Option<RecordTarget>,
     pub creating_folder: bool,
     pub new_folder_name: String,
@@ -415,6 +420,7 @@ impl AppState {
             context_menu_open: false,
             editing_clip_id: None,
             edit_buffer: String::new(),
+            edit_cursor: 0,
             recording_key: None,
             creating_folder: false,
             new_folder_name: String::new(),
@@ -711,6 +717,7 @@ impl AppState {
             if item.kind != ClipKind::Image && item.kind != ClipKind::Files {
                 self.editing_clip_id = Some(item.id);
                 self.edit_buffer = item.content_text.clone();
+                self.edit_cursor = self.edit_buffer.chars().count();
                 self.invalidate();
             }
         }
@@ -1063,6 +1070,40 @@ impl AppState {
                     let _ = self.settings.save();
                     self.invalidate();
                 }
+                UiAction::ExportBackup => {
+                    let path = app_data_dir().join("memo_backup.json");
+                    match self.db.export_backup() {
+                        Ok(json) => {
+                            if std::fs::write(&path, json).is_ok() {
+                                self.status_message = Some("Yedek kaydedildi: memo_backup.json".into());
+                            } else {
+                                self.status_message = Some("Yedek dosyası yazılamadı.".into());
+                            }
+                        }
+                        Err(_) => {
+                            self.status_message = Some("Yedek oluşturulamadı.".into());
+                        }
+                    }
+                    self.invalidate();
+                }
+                UiAction::ImportBackup => {
+                    let path = app_data_dir().join("memo_backup.json");
+                    match std::fs::read_to_string(&path) {
+                        Ok(json) => match self.db.import_backup(&json) {
+                            Ok(n) => {
+                                self.reload_data();
+                                self.status_message = Some(format!("{} öğe yedekten yüklendi.", n));
+                            }
+                            Err(_) => {
+                                self.status_message = Some("Yedek dosyası okunamadı.".into());
+                            }
+                        },
+                        Err(_) => {
+                            self.status_message = Some("memo_backup.json bulunamadı.".into());
+                        }
+                    }
+                    self.invalidate();
+                }
                 UiAction::ClearSearch => {
                     self.search_query.clear();
                     self.reload_data();
@@ -1186,7 +1227,14 @@ impl AppState {
             }
             if ctrl && vk == 'V' as u32 {
                 if let Some(txt) = read_current_clipboard_text(self.hwnd) {
-                    self.edit_buffer.push_str(&txt);
+                    let byte_idx = self
+                        .edit_buffer
+                        .char_indices()
+                        .nth(self.edit_cursor)
+                        .map(|(i, _)| i)
+                        .unwrap_or(self.edit_buffer.len());
+                    self.edit_buffer.insert_str(byte_idx, &txt);
+                    self.edit_cursor += txt.chars().count();
                     self.invalidate();
                 }
                 return true;
@@ -1196,14 +1244,62 @@ impl AppState {
                     self.cancel_edit();
                     return true;
                 }
+                0x25 => {
+                    if self.edit_cursor > 0 {
+                        self.edit_cursor -= 1;
+                        self.invalidate();
+                    }
+                    return true;
+                }
+                0x27 => {
+                    if self.edit_cursor < self.edit_buffer.chars().count() {
+                        self.edit_cursor += 1;
+                        self.invalidate();
+                    }
+                    return true;
+                }
+                0x24 => {
+                    // Home
+                    self.edit_cursor = 0;
+                    self.invalidate();
+                    return true;
+                }
+                0x23 => {
+                    // End
+                    self.edit_cursor = self.edit_buffer.chars().count();
+                    self.invalidate();
+                    return true;
+                }
                 0x0D => {
-                    self.edit_buffer.push('\n');
+                    let byte_idx = self
+                        .edit_buffer
+                        .char_indices()
+                        .nth(self.edit_cursor)
+                        .map(|(i, _)| i)
+                        .unwrap_or(self.edit_buffer.len());
+                    self.edit_buffer.insert(byte_idx, '\n');
+                    self.edit_cursor += 1;
                     self.invalidate();
                     return true;
                 }
                 0x08 => {
-                    self.edit_buffer.pop();
-                    self.invalidate();
+                    if self.edit_cursor > 0 {
+                        let mut chars: Vec<char> = self.edit_buffer.chars().collect();
+                        chars.remove(self.edit_cursor - 1);
+                        self.edit_buffer = chars.into_iter().collect();
+                        self.edit_cursor -= 1;
+                        self.invalidate();
+                    }
+                    return true;
+                }
+                0x2E => {
+                    // Delete
+                    let mut chars: Vec<char> = self.edit_buffer.chars().collect();
+                    if self.edit_cursor < chars.len() {
+                        chars.remove(self.edit_cursor);
+                        self.edit_buffer = chars.into_iter().collect();
+                        self.invalidate();
+                    }
                     return true;
                 }
                 _ => return false,
@@ -1337,6 +1433,20 @@ impl AppState {
                 }
                 true
             }
+            0x24 => {
+                // Home
+                self.search_select_all = false;
+                self.search_cursor = 0;
+                self.invalidate();
+                true
+            }
+            0x23 => {
+                // End
+                self.search_select_all = false;
+                self.search_cursor = self.search_query.chars().count();
+                self.invalidate();
+                true
+            }
             0x26 => {
                 // Up
                 if self.selected_idx > 0 {
@@ -1395,7 +1505,14 @@ impl AppState {
             return;
         }
         if self.editing_clip_id.is_some() {
-            self.edit_buffer.push(ch);
+            let byte_idx = self
+                .edit_buffer
+                .char_indices()
+                .nth(self.edit_cursor)
+                .map(|(i, _)| i)
+                .unwrap_or(self.edit_buffer.len());
+            self.edit_buffer.insert(byte_idx, ch);
+            self.edit_cursor += 1;
             self.invalidate();
             return;
         }
@@ -2100,7 +2217,16 @@ impl AppState {
                     1.2,
                     None,
                 );
-                let edit_disp = format!("{}|", self.edit_buffer);
+                let mut edit_disp = String::new();
+                for (i, ch) in self.edit_buffer.chars().enumerate() {
+                    if i == self.edit_cursor {
+                        edit_disp.push('|');
+                    }
+                    edit_disp.push(ch);
+                }
+                if self.edit_cursor >= self.edit_buffer.chars().count() {
+                    edit_disp.push('|');
+                }
                 rt.DrawText(
                     &to_wide(&edit_disp),
                     &self.fmt_mono,
@@ -2302,8 +2428,13 @@ impl AppState {
                 }
 
                 // Meta line
+                let snippet_tag = if has_snippet_variables(&item.content_text) {
+                    "  ·  ✨ Şablon ({tarih}/{saat}/{uuid})"
+                } else {
+                    ""
+                };
                 let meta = format!(
-                    "Tür: {}  ·  {} karakter  ·  Kaynak: {}  ·  Kullanım: {}",
+                    "Tür: {}  ·  {} karakter  ·  Kaynak: {}  ·  Kullanım: {}{}",
                     item.kind.badge_label(),
                     item.content_text.chars().count(),
                     if item.source_app.is_empty() {
@@ -2311,7 +2442,8 @@ impl AppState {
                     } else {
                         &item.source_app
                     },
-                    item.use_count
+                    item.use_count,
+                    snippet_tag
                 );
                 rt.DrawText(
                     &to_wide(&meta),
@@ -2764,6 +2896,50 @@ impl AppState {
                         action: act,
                     });
                     sy += row_step;
+                }
+
+                // Backup Export / Import row
+                if sy + 30.0 < modal.bottom {
+                    let exp_r = D2D_RECT_F {
+                        left: modal.left + 20.0,
+                        top: sy + 2.0,
+                        right: modal.left + 170.0,
+                        bottom: sy + 28.0,
+                    };
+                    Self::draw_pill(
+                        &rt,
+                        &self.fmt_center,
+                        exp_r,
+                        "Yedek Dışa Aktar",
+                        &b_hover,
+                        &b_border,
+                        &b_accent,
+                    );
+                    hits.push(HitRect {
+                        rect: exp_r,
+                        action: UiAction::ExportBackup,
+                    });
+
+                    let imp_r = D2D_RECT_F {
+                        left: modal.left + 180.0,
+                        top: sy + 2.0,
+                        right: modal.left + 340.0,
+                        bottom: sy + 28.0,
+                    };
+                    Self::draw_pill(
+                        &rt,
+                        &self.fmt_center,
+                        imp_r,
+                        "Yedekten İçe Aktar",
+                        &b_hover,
+                        &b_border,
+                        &b_text,
+                    );
+                    hits.push(HitRect {
+                        rect: imp_r,
+                        action: UiAction::ImportBackup,
+                    });
+                    sy += 34.0;
                 }
 
                 // Folder delete chips if any

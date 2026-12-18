@@ -1,7 +1,9 @@
 use crate::config::{
     apply_autostart, db_path, images_dir, HotkeyBinding, Settings, ThemeMode, UiLanguage,
 };
-use crate::db::{now_unix, ClipItem, ClipKind, Database, FilterTab, Folder};
+use crate::db::{
+    expand_snippet_variables, now_unix, ClipItem, ClipKind, Database, FilterTab, Folder,
+};
 use crate::unix_clipboard::{sha256_hex, start_clipboard_worker, ClipboardCmd, ClipboardEvent};
 use crate::unix_platform::{
     activate_app_and_paste, activate_self_app, frontmost_app_info, hotkey_to_global,
@@ -834,16 +836,20 @@ impl UnixMemoApp {
             }
         }
 
-        let h_str = sha256_hex(format!("text:{}", item.content_text).as_bytes());
+        let final_text = expand_snippet_variables(&item.content_text);
+        let h_str = sha256_hex(format!("text:{}", final_text).as_bytes());
         let _ = self.cmd_tx.send(ClipboardCmd::IgnoreHash(h_str));
-        let wrote = if !plain_only && (item.html_data.is_some() || item.rtf_data.is_some()) {
+        let wrote = if !plain_only
+            && final_text == item.content_text
+            && (item.html_data.is_some() || item.rtf_data.is_some())
+        {
             write_pasteboard_rich_text(
-                &item.content_text,
+                &final_text,
                 item.html_data.as_deref(),
                 item.rtf_data.as_deref(),
-            ) || cb.set_text(item.content_text.clone()).is_ok()
+            ) || cb.set_text(final_text.clone()).is_ok()
         } else {
-            cb.set_text(item.content_text.clone()).is_ok()
+            cb.set_text(final_text).is_ok()
         };
         if wrote {
             let _ = self.db.touch_clip(item.id);

@@ -1,4 +1,5 @@
 use rusqlite::{params, Connection, Result as SqlResult};
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -614,6 +615,194 @@ impl Database {
             .unwrap_or(0);
         (total as usize, pinned as usize)
     }
+
+    pub fn export_backup(&self) -> Result<String, String> {
+        let folders = self.list_folders().map_err(|e| e.to_string())?;
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT c.kind, c.content_text, c.html_data, c.rtf_data, c.source_app,
+                        c.content_hash, c.pinned, f.name
+                 FROM clips c
+                 LEFT JOIN folders f ON c.folder_id = f.id
+                 WHERE c.pinned = 1 OR c.folder_id IS NOT NULL
+                 ORDER BY c.updated_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(BackupClip {
+                    kind: r.get(0)?,
+                    content_text: r.get(1)?,
+                    html_data: r.get(2)?,
+                    rtf_data: r.get(3)?,
+                    source_app: r.get(4)?,
+                    content_hash: r.get(5)?,
+                    pinned: r.get::<_, i64>(6)? != 0,
+                    folder_name: r.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut clips = Vec::new();
+        for row in rows {
+            clips.push(row.map_err(|e| e.to_string())?);
+        }
+        let backup = BackupData {
+            version: 1,
+            folders: folders
+                .into_iter()
+                .map(|f| BackupFolder {
+                    name: f.name,
+                    color: f.color,
+                })
+                .collect(),
+            clips,
+        };
+        serde_json::to_string_pretty(&backup).map_err(|e| e.to_string())
+    }
+
+    pub fn import_backup(&self, json: &str) -> Result<usize, String> {
+        let data: BackupData = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        for f in &data.folders {
+            let _ = self.conn.execute(
+                "INSERT OR IGNORE INTO folders (name, color, created_at) VALUES (?1, ?2, ?3)",
+                params![f.name.trim(), f.color, now_unix()],
+            );
+        }
+        let folders = self.list_folders().map_err(|e| e.to_string())?;
+        let mut imported = 0usize;
+        for c in data.clips {
+            let fid = c
+                .folder_name
+                .as_ref()
+                .and_then(|name| folders.iter().find(|f| &f.name == name).map(|f| f.id));
+            let id = self
+                .upsert_clip(NewClip {
+                    kind: ClipKind::from_str(&c.kind),
+                    content_text: c.content_text,
+                    html_data: c.html_data,
+                    rtf_data: c.rtf_data,
+                    image_path: None,
+                    image_width: 0,
+                    image_height: 0,
+                    file_paths: None,
+                    source_app: c.source_app,
+                    content_hash: c.content_hash,
+                })
+                .map_err(|e| e.to_string())?;
+            if c.pinned {
+                let _ = self
+                    .conn
+                    .execute("UPDATE clips SET pinned = 1 WHERE id = ?1", params![id]);
+            }
+            if fid.is_some() {
+                let _ = self.set_clip_folder(id, fid);
+            }
+            imported += 1;
+        }
+        Ok(imported)
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BackupFolder {
+    pub name: String,
+    pub color: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BackupClip {
+    pub kind: String,
+    pub content_text: String,
+    pub html_data: Option<String>,
+    pub rtf_data: Option<String>,
+    pub source_app: String,
+    pub content_hash: String,
+    pub pinned: bool,
+    pub folder_name: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct BackupData {
+    pub version: u32,
+    pub folders: Vec<BackupFolder>,
+    pub clips: Vec<BackupClip>,
+}
+
+pub fn has_snippet_variables(text: &str) -> bool {
+    ["{date}", "{tarih}", "{time}", "{saat}", "{datetime}", "{uuid}"]
+        .iter()
+        .any(|p| text.contains(p))
+}
+
+/// Howard Hinnant's civil-from-days algorithm (UTC date/time without extra crates)
+fn unix_to_ymd_hms(secs: u64) -> (i32, u32, u32, u32, u32, u32) {
+    let days = (secs / 86_400) as i64;
+    let rem = (secs % 86_400) as u32;
+    let hh = rem / 3600;
+    let mm = (rem % 3600) / 60;
+    let ss = rem % 60;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = (y + if m <= 2 { 1 } else { 0 }) as i32;
+    (year, m as u32, d as u32, hh, mm, ss)
+}
+
+fn generate_uuid_v4() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(1);
+    let mut x = (nanos as u64) ^ ((nanos >> 64) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut next_u64 = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    let a = next_u64();
+    let b = next_u64();
+    format!(
+        "{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}",
+        (a >> 32) as u32,
+        ((a >> 16) & 0xFFFF) as u16,
+        (a & 0x0FFF) as u16,
+        (((b >> 48) & 0x3FFF) | 0x8000) as u16,
+        b & 0xFFFF_FFFF_FFFF
+    )
+}
+
+pub fn expand_snippet_variables(text: &str) -> String {
+    if !has_snippet_variables(text) {
+        return text.to_string();
+    }
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (y, m, d, hh, mm, ss) = unix_to_ymd_hms(secs);
+    let date_str = format!("{:04}-{:02}-{:02}", y, m, d);
+    let time_str = format!("{:02}:{:02}:{:02}", hh, mm, ss);
+    let dt_str = format!("{} {}", date_str, time_str);
+
+    let mut out = text
+        .replace("{datetime}", &dt_str)
+        .replace("{date}", &date_str)
+        .replace("{tarih}", &date_str)
+        .replace("{time}", &time_str)
+        .replace("{saat}", &time_str);
+    while out.contains("{uuid}") {
+        out = out.replacen("{uuid}", &generate_uuid_v4(), 1);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -808,5 +997,42 @@ mod tests {
         // Pagination (limit + 1 check)
         let page = db.query_clips("", FilterTab::All, 3, 0).unwrap();
         assert_eq!(page.len(), 3);
+    }
+
+    #[test]
+    fn test_snippet_variables_and_backup_roundtrip() {
+        let expanded = expand_snippet_variables("Tarih: {tarih}, Saat: {saat}, ID: {uuid}");
+        assert!(!expanded.contains("{tarih}"));
+        assert!(!expanded.contains("{saat}"));
+        assert!(!expanded.contains("{uuid}"));
+        assert_eq!(expanded.len(), "Tarih: YYYY-MM-DD, Saat: HH:MM:SS, ID: ".len() + 36);
+
+        let db1 = Database::open_in_memory().unwrap();
+        let fid = db1.create_folder("Şablonlar", "#4F8CFF").unwrap();
+        let id = db1
+            .upsert_clip(NewClip {
+                kind: ClipKind::Text,
+                content_text: "Bugün {tarih}".into(),
+                html_data: None,
+                rtf_data: None,
+                image_path: None,
+                image_width: 0,
+                image_height: 0,
+                file_paths: None,
+                source_app: "memo".into(),
+                content_hash: "snip1".into(),
+            })
+            .unwrap();
+        db1.toggle_pin(id).unwrap();
+        db1.set_clip_folder(id, Some(fid)).unwrap();
+
+        let json = db1.export_backup().unwrap();
+        let db2 = Database::open_in_memory().unwrap();
+        let count = db2.import_backup(&json).unwrap();
+        assert_eq!(count, 1);
+        let imported = db2.query_clips("", FilterTab::Pinned, 10, 0).unwrap();
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].content_text, "Bugün {tarih}");
+        assert!(imported[0].folder_id.is_some());
     }
 }
