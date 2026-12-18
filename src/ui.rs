@@ -1730,6 +1730,20 @@ impl AppState {
         let mut hits: Vec<HitRect> = Vec::new();
 
         unsafe {
+            let mut rc = RECT::default();
+            let _ = GetClientRect(self.hwnd, &mut rc);
+            let cw = (rc.right - rc.left).max(1) as u32;
+            let ch = (rc.bottom - rc.top).max(1) as u32;
+            let px = rt.GetPixelSize();
+            if px.width != cw || px.height != ch {
+                let _ = hwnd_rt.Resize(&D2D_SIZE_U {
+                    width: cw,
+                    height: ch,
+                });
+            }
+            let dpi = GetDpiForWindow(self.hwnd).max(96) as f32;
+            rt.SetDpi(dpi, dpi);
+
             let rt_size = rt.GetSize();
             let w = rt_size.width;
             let h = rt_size.height;
