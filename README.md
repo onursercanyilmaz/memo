@@ -64,7 +64,7 @@
 
 ## Comparison
 
-| Capability | Memo (`v0.2.2`) | Ditto | Electron Clipboard Apps |
+| Capability | Memo (`v1.0.0`) | Ditto | Electron Clipboard Apps |
 | :--- | :---: | :---: | :---: |
 | **Platforms** | **Windows, macOS, Linux** | Windows only | Cross-platform |
 | **Binary Size** | `~1.5 MB` (Win) / `~4.6 MB` (macOS) | `~14 MB` | `150–300+ MB` |
@@ -236,7 +236,7 @@ memo/
 
 ## Code Signing
 
-> macOS releases (`v0.2.2+`) are signed with an Apple **Developer ID Application** certificate and notarized via Apple Notary Service. Windows `.exe` builds are currently unsigned (if SmartScreen appears, choose **More info → Run anyway**).
+> macOS releases (`v1.0.0+`) are signed with an Apple **Developer ID Application** certificate and notarized via Apple Notary Service. Windows `.exe` builds are currently unsigned (if SmartScreen appears, choose **More info → Run anyway**).
 
 ---
 

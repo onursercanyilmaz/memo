@@ -1,6 +1,6 @@
 {
   "name": "memo-clipboard",
-  "version": "0.2.2",
+  "version": "1.0.0",
   "description": "Ultra-lightweight, blazing-fast native clipboard manager for Windows, macOS & Linux written in pure Rust — SQLite + FTS5 search, rich text, images, folders, themes & instant auto-paste.",
   "author": "Onur Sercan Yılmaz <onursercanyilmaz@users.noreply.github.com>",
   "license": "MIT",
