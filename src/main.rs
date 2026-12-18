@@ -40,18 +40,19 @@ mod win_app {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::Win32::UI::HiDpi::{
-        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        GetDpiForWindow, SetProcessDpiAwarenessContext,
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, LoadCursorW,
         LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW,
         SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, HTCAPTION,
-        HWND_TOPMOST, IDC_ARROW, MSG, SWP_SHOWWINDOW, SW_HIDE, WA_INACTIVE, WM_ACTIVATE, WM_APP,
-        WM_CHAR, WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_HOTKEY,
-        WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-        WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW,
-        WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        HWND_TOPMOST, IDC_ARROW, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+        WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE,
+        WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+        WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP,
+        WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     const WM_HIDE_WINDOW: u32 = WM_APP + 2;
@@ -67,14 +68,14 @@ fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-unsafe fn apply_show_window(hwnd: HWND, x: i32, y: i32) {
+unsafe fn apply_show_window(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) {
     let _ = SetWindowPos(
         hwnd,
         HWND_TOPMOST,
         x,
         y,
-        WIN_WIDTH,
-        WIN_HEIGHT,
+        w,
+        h,
         SWP_SHOWWINDOW,
     );
     let _ = SetForegroundWindow(hwnd);
@@ -85,7 +86,7 @@ fn toggle_window(hwnd: HWND) {
     enum Action {
         None,
         Hide,
-        Show(i32, i32),
+        Show(i32, i32, i32, i32),
     }
     let act = APP.with(|cell| {
         if let Ok(mut guard) = cell.try_borrow_mut() {
@@ -95,8 +96,8 @@ fn toggle_window(hwnd: HWND) {
                     return Action::Hide;
                 } else {
                     let prev = capture_previous_foreground(hwnd);
-                    let (x, y) = app.prepare_show(prev);
-                    return Action::Show(x, y);
+                    let (x, y, w, h) = app.prepare_show(prev);
+                    return Action::Show(x, y, w, h);
                 }
             }
         }
@@ -107,7 +108,7 @@ fn toggle_window(hwnd: HWND) {
             Action::Hide => {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
-            Action::Show(x, y) => apply_show_window(hwnd, x, y),
+            Action::Show(x, y, w, h) => apply_show_window(hwnd, x, y, w, h),
             Action::None => {}
         }
     }
@@ -122,17 +123,17 @@ fn open_window(hwnd: HWND, open_settings: bool) {
                 } else {
                     capture_previous_foreground(hwnd)
                 };
-                let (x, y) = app.prepare_show(prev);
+                let (x, y, w, h) = app.prepare_show(prev);
                 if open_settings {
                     app.show_settings = true;
                 }
-                return Some((x, y));
+                return Some((x, y, w, h));
             }
         }
         None
     });
-    if let Some((x, y)) = pos {
-        unsafe { apply_show_window(hwnd, x, y) };
+    if let Some((x, y, w, h)) = pos {
+        unsafe { apply_show_window(hwnd, x, y, w, h) };
     }
 }
 
@@ -154,10 +155,12 @@ fn toggle_pause() {
     });
 }
 
-fn get_xy(lparam: LPARAM) -> (f32, f32) {
-    let x = (lparam.0 & 0xFFFF) as i16 as f32;
-    let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
-    (x, y)
+fn get_xy(hwnd: HWND, lparam: LPARAM) -> (f32, f32) {
+    let px = (lparam.0 & 0xFFFF) as i16 as f32;
+    let py = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+    let dpi = unsafe { GetDpiForWindow(hwnd).max(96) as f32 };
+    let scale = dpi / 96.0;
+    (px / scale, py / scale)
 }
 
 unsafe extern "system" fn wnd_proc(
@@ -345,6 +348,28 @@ unsafe extern "system" fn wnd_proc(
             }
             LRESULT(0)
         }
+        WM_DPICHANGED => {
+            let new_dpi = ((wparam.0 & 0xFFFF) as u32).max(96) as f32;
+            let suggested = unsafe { &*(lparam.0 as *const windows::Win32::Foundation::RECT) };
+            APP.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(ref mut app) = *guard {
+                        app.on_dpi_changed(new_dpi);
+                    }
+                }
+            });
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                suggested.left,
+                suggested.top,
+                suggested.right - suggested.left,
+                suggested.bottom - suggested.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            let _ = InvalidateRect(hwnd, None, false);
+            LRESULT(0)
+        }
         WM_SIZE => {
             let w = (lparam.0 & 0xFFFF) as u32;
             let h = ((lparam.0 >> 16) & 0xFFFF) as u32;
@@ -396,7 +421,7 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let (x, y) = get_xy(lparam);
+            let (x, y) = get_xy(hwnd, lparam);
             APP.with(|cell| {
                 if let Some(ref mut app) = *cell.borrow_mut() {
                     app.on_mouse_move(x, y);
@@ -405,7 +430,7 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            let (x, y) = get_xy(lparam);
+            let (x, y) = get_xy(hwnd, lparam);
             let start_drag = APP.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(ref mut app) = *guard {
@@ -421,7 +446,7 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_LBUTTONDBLCLK => {
-            let (x, y) = get_xy(lparam);
+            let (x, y) = get_xy(hwnd, lparam);
             APP.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(ref mut app) = *guard {
@@ -432,7 +457,7 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            let (x, y) = get_xy(lparam);
+            let (x, y) = get_xy(hwnd, lparam);
             let show_menu = APP.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(ref mut app) = *guard {

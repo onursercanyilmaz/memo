@@ -34,7 +34,10 @@ use windows::Win32::Graphics::Dwm::{
     DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
@@ -481,7 +484,7 @@ impl AppState {
         }
     }
 
-    pub fn prepare_show(&mut self, prev_fg: Option<HWND>) -> (i32, i32) {
+    pub fn prepare_show(&mut self, prev_fg: Option<HWND>) -> (i32, i32, i32, i32) {
         self.prev_foreground = prev_fg;
         self.search_query.clear();
         self.search_cursor = 0;
@@ -499,26 +502,57 @@ impl AppState {
         self.last_shown = Some(std::time::Instant::now());
 
         unsafe {
-            let sw = GetSystemMetrics(SM_CXSCREEN);
-            let sh = GetSystemMetrics(SM_CYSCREEN);
-            match self.settings.window_pos {
-                WindowPositionMode::Center => ((sw - WIN_WIDTH) / 2, (sh - WIN_HEIGHT) / 2),
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let target_pt = match self.settings.window_pos {
+                WindowPositionMode::RememberLast => {
+                    if let (Some(lx), Some(ly)) = (self.settings.last_x, self.settings.last_y) {
+                        POINT { x: lx + 40, y: ly + 40 }
+                    } else {
+                        pt
+                    }
+                }
+                _ => pt,
+            };
+            let hmon = MonitorFromPoint(target_pt, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let (wx, wy, ww, wh) = if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+                let r = mi.rcWork;
+                (r.left, r.top, r.right - r.left, r.bottom - r.top)
+            } else {
+                (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN))
+            };
+
+            let dpi = GetDpiForWindow(self.hwnd).max(96) as f32;
+            let scale = dpi / 96.0;
+            let phys_w = (WIN_WIDTH as f32 * scale).round() as i32;
+            let phys_h = (WIN_HEIGHT as f32 * scale).round() as i32;
+
+            let (x, y) = match self.settings.window_pos {
+                WindowPositionMode::Center => (
+                    wx + (ww - phys_w) / 2,
+                    wy + (wh - phys_h) / 2,
+                ),
                 WindowPositionMode::NearCursor => {
-                    let mut pt = POINT::default();
-                    let _ = GetCursorPos(&mut pt);
-                    let px = (pt.x - WIN_WIDTH / 2).clamp(16, (sw - WIN_WIDTH - 16).max(16));
-                    let py = (pt.y + 12).clamp(16, (sh - WIN_HEIGHT - 48).max(16));
+                    let margin = (16.0 * scale).round() as i32;
+                    let pad_y = (12.0 * scale).round() as i32;
+                    let px = (pt.x - phys_w / 2).clamp(wx + margin, (wx + ww - phys_w - margin).max(wx + margin));
+                    let py = (pt.y + pad_y).clamp(wy + margin, (wy + wh - phys_h - margin).max(wy + margin));
                     (px, py)
                 }
                 WindowPositionMode::RememberLast => {
-                    let lx = self.settings.last_x.unwrap_or((sw - WIN_WIDTH) / 2);
-                    let ly = self.settings.last_y.unwrap_or((sh - WIN_HEIGHT) / 2);
+                    let lx = self.settings.last_x.unwrap_or(wx + (ww - phys_w) / 2);
+                    let ly = self.settings.last_y.unwrap_or(wy + (wh - phys_h) / 2);
                     (
-                        lx.clamp(0, (sw - WIN_WIDTH).max(0)),
-                        ly.clamp(0, (sh - WIN_HEIGHT).max(0)),
+                        lx.clamp(wx, (wx + ww - phys_w).max(wx)),
+                        ly.clamp(wy, (wy + wh - phys_h).max(wy)),
                     )
                 }
-            }
+            };
+            (x, y, phys_w, phys_h)
         }
     }
 
@@ -556,6 +590,14 @@ impl AppState {
         }
     }
 
+    pub fn on_dpi_changed(&mut self, new_dpi: f32) {
+        if let Some(ref rt) = self.render_target {
+            unsafe {
+                rt.SetDpi(new_dpi, new_dpi);
+            }
+        }
+    }
+
     fn ensure_render_target(&mut self) {
         if self.render_target.is_some() {
             return;
@@ -563,9 +605,10 @@ impl AppState {
         unsafe {
             let mut rc = RECT::default();
             let _ = GetClientRect(self.hwnd, &mut rc);
+            let dpi = GetDpiForWindow(self.hwnd).max(96) as f32;
             let mut props = D2D1_RENDER_TARGET_PROPERTIES::default();
-            props.dpiX = 96.0;
-            props.dpiY = 96.0;
+            props.dpiX = dpi;
+            props.dpiY = dpi;
             let hwnd_props = D2D1_HWND_RENDER_TARGET_PROPERTIES {
                 hwnd: self.hwnd,
                 pixelSize: D2D_SIZE_U {
@@ -1582,10 +1625,9 @@ impl AppState {
         let mut hits: Vec<HitRect> = Vec::new();
 
         unsafe {
-            let mut rc = RECT::default();
-            let _ = GetClientRect(self.hwnd, &mut rc);
-            let w = (rc.right - rc.left) as f32;
-            let h = (rc.bottom - rc.top) as f32;
+            let rt_size = rt.GetSize();
+            let w = rt_size.width;
+            let h = rt_size.height;
 
             rt.BeginDraw();
             rt.Clear(Some(&pal.bg));
@@ -2531,7 +2573,7 @@ impl AppState {
                     let btn_edit = D2D_RECT_F {
                         left: bx,
                         top: by,
-                        right: bx + 64.0,
+                        right: bx + 76.0,
                         bottom: by + bh,
                     };
                     Self::draw_pill(
@@ -2547,13 +2589,13 @@ impl AppState {
                         rect: btn_edit,
                         action: UiAction::StartEditSelected,
                     });
-                    bx += 70.0;
+                    bx += 81.0;
                 }
 
                 let btn_pin = D2D_RECT_F {
                     left: bx,
                     top: by,
-                    right: bx + 64.0,
+                    right: bx + 62.0,
                     bottom: by + bh,
                 };
                 Self::draw_pill(
@@ -2569,7 +2611,7 @@ impl AppState {
                     rect: btn_pin,
                     action: UiAction::TogglePinSelected,
                 });
-                bx += 70.0;
+                bx += 67.0;
 
                 // Cycle folder assignment button if folders exist
                 if !self.folders.is_empty() {
@@ -2588,7 +2630,7 @@ impl AppState {
                     let btn_fld = D2D_RECT_F {
                         left: bx,
                         top: by,
-                        right: bx + 68.0,
+                        right: bx + 66.0,
                         bottom: by + bh,
                     };
                     Self::draw_pill(
@@ -2604,7 +2646,7 @@ impl AppState {
                         rect: btn_fld,
                         action: UiAction::AssignFolder(next_fid),
                     });
-                    bx += 74.0;
+                    bx += 71.0;
                 }
 
                 let btn_del = D2D_RECT_F {
