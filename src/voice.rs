@@ -89,17 +89,17 @@ fn rms_energy(samples: &[i16]) -> f32 {
 
 fn sensitivity_rms_threshold(sens: u8) -> f32 {
     match sens {
-        0 => 0.045, // Yakın / Sıkı (yan masayı eler)
-        2 => 0.015, // Geniş / Hassas
-        _ => 0.025, // Orta
+        0 => 0.022, // Yakın / Sıkı
+        2 => 0.008, // Geniş / Hassas
+        _ => 0.014, // Orta
     }
 }
 
 fn sensitivity_dtw_threshold(sens: u8) -> f32 {
     match sens {
-        0 => 0.17,
-        2 => 0.29,
-        _ => 0.22,
+        0 => 0.28,
+        2 => 0.44,
+        _ => 0.36,
     }
 }
 
@@ -308,14 +308,20 @@ impl AudioCapture {
                 for idx in 0..2 {
                     if (self.headers[idx].dwFlags & 1) != 0 {
                         let count = (self.headers[idx].dwBytesRecorded as usize) / 2;
-                        let out = self.buffers[idx][..count].to_vec();
+                        let out = if count > 0 {
+                            Some(self.buffers[idx][..count].to_vec())
+                        } else {
+                            None
+                        };
                         self.headers[idx].dwFlags &= !1;
                         waveInAddBuffer(
                             self.hwi,
                             self.headers[idx].as_mut(),
                             std::mem::size_of::<WAVEHDR>() as u32,
                         );
-                        return Some(out);
+                        if let Some(samples) = out {
+                            return Some(samples);
+                        }
                     }
                 }
                 let _ = WaitForSingleObject(self.event, 100);
@@ -575,7 +581,7 @@ where
                 return;
             }
             notify_step(step);
-            let thresh = sensitivity_rms_threshold(sens).min(0.022);
+            let thresh = sensitivity_rms_threshold(sens).min(0.016);
             if let Some(utt) = capture_one_utterance(&mut cap, &stop_cl, thresh) {
                 let feats = extract_features(&utt);
                 if !feats.is_empty() {

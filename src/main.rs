@@ -46,7 +46,9 @@ mod win_app {
     use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
-    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::System::Threading::{
+        AttachThreadInput, CreateMutexW, GetCurrentThreadId,
+    };
     use windows::Win32::UI::HiDpi::{
         GetDpiForWindow, SetProcessDpiAwarenessContext,
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -54,10 +56,10 @@ mod win_app {
     use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
     use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW,
-        GetWindowRect, LoadCursorW, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW,
-        SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS,
-        HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetForegroundWindow,
+        GetMessageW, GetWindowRect, GetWindowThreadProcessId, LoadCursorW, LoadIconW,
+        PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetForegroundWindow,
+        SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP,
         HTTOPLEFT, HTTOPRIGHT, HWND_TOPMOST, IDC_ARROW, MINMAXINFO, MSG, SWP_NOACTIVATE,
         SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR,
         WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES,
@@ -82,6 +84,14 @@ fn to_wide_null(s: &str) -> Vec<u16> {
 }
 
 unsafe fn apply_show_window(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) {
+    let fg = GetForegroundWindow();
+    let fg_tid = if !fg.0.is_null() {
+        GetWindowThreadProcessId(fg, None)
+    } else {
+        0
+    };
+    let cur_tid = GetCurrentThreadId();
+    let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
     let _ = SetWindowPos(
         hwnd,
         HWND_TOPMOST,
@@ -92,6 +102,9 @@ unsafe fn apply_show_window(hwnd: HWND, x: i32, y: i32, w: i32, h: i32) {
         SWP_SHOWWINDOW,
     );
     let _ = SetForegroundWindow(hwnd);
+    if attached {
+        let _ = AttachThreadInput(cur_tid, fg_tid, false);
+    }
     let _ = InvalidateRect(hwnd, None, false);
 }
 
