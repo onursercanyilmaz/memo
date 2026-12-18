@@ -554,7 +554,9 @@ impl AppState {
         unsafe {
             let mut rc = RECT::default();
             let _ = GetClientRect(self.hwnd, &mut rc);
-            let props = D2D1_RENDER_TARGET_PROPERTIES::default();
+            let mut props = D2D1_RENDER_TARGET_PROPERTIES::default();
+            props.dpiX = 96.0;
+            props.dpiY = 96.0;
             let hwnd_props = D2D1_HWND_RENDER_TARGET_PROPERTIES {
                 hwnd: self.hwnd,
                 pixelSize: D2D_SIZE_U {

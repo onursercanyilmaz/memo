@@ -44,11 +44,11 @@ mod win_app {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, LoadIconW,
-        PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetForegroundWindow,
-        SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, HTCAPTION, HWND_TOPMOST, MSG,
-        SWP_SHOWWINDOW, SW_HIDE, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR,
-        WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_HOTKEY,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, LoadCursorW,
+        LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW,
+        SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, HTCAPTION,
+        HWND_TOPMOST, IDC_ARROW, MSG, SWP_SHOWWINDOW, SW_HIDE, WA_INACTIVE, WM_ACTIVATE, WM_APP,
+        WM_CHAR, WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_HOTKEY,
         WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL,
         WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW,
         WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -496,6 +496,7 @@ pub fn run() {
 
         let hinstance = GetModuleHandleW(None).unwrap();
         let hicon = LoadIconW(hinstance, PCWSTR(1usize as *const u16)).unwrap_or_default();
+        let hcursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
         let class_name = to_wide_null("MemoClipboardWindowClass");
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -504,6 +505,7 @@ pub fn run() {
             hInstance: hinstance.into(),
             hIcon: hicon,
             hIconSm: hicon,
+            hCursor: hcursor,
             lpszClassName: PCWSTR(class_name.as_ptr()),
             ..Default::default()
         };
