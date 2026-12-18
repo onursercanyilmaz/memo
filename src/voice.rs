@@ -39,6 +39,8 @@ const NUM_BANDS: usize = 16;
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct VoiceProfile {
     pub templates: Vec<Vec<Vec<f32>>>,
+    #[serde(default)]
+    pub speaker_vecs: Vec<Vec<f32>>,
 }
 
 pub fn voice_profile_path() -> PathBuf {
@@ -89,25 +91,34 @@ fn rms_energy(samples: &[i16]) -> f32 {
 
 fn sensitivity_rms_threshold(sens: u8) -> f32 {
     match sens {
-        0 => 0.012, // Yakın / Sıkı
-        2 => 0.003, // Geniş / Hassas
-        _ => 0.006, // Orta
+        0 => 0.014, // Yakın / Sıkı
+        2 => 0.004, // Geniş / Hassas
+        _ => 0.008, // Orta
     }
 }
 
 fn sensitivity_dtw_threshold(sens: u8) -> f32 {
     match sens {
         0 => 0.28,
-        2 => 0.48,
-        _ => 0.38,
+        2 => 0.45,
+        _ => 0.36,
     }
 }
 
-/// Extracts a sequence of L2-normalized, cepstral-mean-subtracted 16-band
-/// log-spectral feature vectors for speaker + word verification.
-pub fn extract_features(samples: &[i16]) -> Vec<Vec<f32>> {
+fn sensitivity_speaker_threshold(sens: u8) -> f32 {
+    match sens {
+        0 => 0.025, // Çok sıkı: sadece kendi sesin
+        2 => 0.070,
+        _ => 0.042, // Orta: kendi sesin, başkalarını reddeder
+    }
+}
+
+/// Extracts `(word_frames, speaker_timbre_vec)`:
+/// - `word_frames`: CMS-normalized 16-band log-spectral frames (captures the word "Memo").
+/// - `speaker_timbre_vec`: L2-normalized raw spectral envelope (captures the speaker's vocal formants/timbre).
+pub fn extract_features_with_speaker(samples: &[i16]) -> (Vec<Vec<f32>>, Vec<f32>) {
     if samples.len() < 800 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     // Pre-emphasis
     let mut pre = Vec::with_capacity(samples.len());
@@ -132,7 +143,6 @@ pub fn extract_features(samples: &[i16]) -> Vec<Vec<f32>> {
         .map(|n| 0.5 * (1.0 - (2.0 * PI * (n as f32) / ((win_len - 1) as f32)).cos()))
         .collect();
 
-    // Precompute Goertzel coefficients for each band
     let coeffs: Vec<f32> = band_freqs
         .iter()
         .map(|&f| {
@@ -163,10 +173,10 @@ pub fn extract_features(samples: &[i16]) -> Vec<Vec<f32>> {
     }
 
     if frames.len() < 6 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
 
-    // Cepstral / Spectral Mean Subtraction (removes mic color, keeps speaker + word shape)
+    // Raw spectral mean = speaker timbre / formant signature (zero-meaned across bands to remove volume)
     let mut mean = vec![0.0f32; NUM_BANDS];
     for f in &frames {
         for (i, &v) in f.iter().enumerate() {
@@ -178,6 +188,14 @@ pub fn extract_features(samples: &[i16]) -> Vec<Vec<f32>> {
         *m /= nf;
     }
 
+    let band_avg = mean.iter().sum::<f32>() / (NUM_BANDS as f32);
+    let mut speaker_vec: Vec<f32> = mean.iter().map(|&m| m - band_avg).collect();
+    let spk_norm = speaker_vec.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
+    for v in &mut speaker_vec {
+        *v /= spk_norm;
+    }
+
+    // Cepstral / Spectral Mean Subtraction for word shape
     for f in &mut frames {
         let mut norm_sq = 0.0f32;
         for (i, v) in f.iter_mut().enumerate() {
@@ -190,7 +208,12 @@ pub fn extract_features(samples: &[i16]) -> Vec<Vec<f32>> {
         }
     }
 
-    frames
+    (frames, speaker_vec)
+}
+
+#[allow(dead_code)]
+pub fn extract_features(samples: &[i16]) -> Vec<Vec<f32>> {
+    extract_features_with_speaker(samples).0
 }
 
 pub fn dtw_cosine_distance(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
@@ -224,17 +247,43 @@ pub fn dtw_cosine_distance(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
     dp[n][m] / ((n + m) as f32 * 0.5)
 }
 
-pub fn match_profile(profile: &VoiceProfile, candidate: &[Vec<f32>], sens: u8) -> bool {
-    if candidate.is_empty() || profile.templates.is_empty() {
+pub fn speaker_cosine_distance(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() || a.is_empty() {
+        return 1.0;
+    }
+    let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+    (1.0 - dot).clamp(0.0, 2.0)
+}
+
+pub fn match_profile(
+    profile: &VoiceProfile,
+    candidate_frames: &[Vec<f32>],
+    candidate_speaker: &[f32],
+    sens: u8,
+) -> bool {
+    if candidate_frames.is_empty() || profile.templates.is_empty() {
         return false;
     }
     let thresh = sensitivity_dtw_threshold(sens);
-    profile
+    let word_ok = profile
         .templates
         .iter()
-        .map(|t| dtw_cosine_distance(t, candidate))
+        .map(|t| dtw_cosine_distance(t, candidate_frames))
         .fold(f32::MAX, f32::min)
-        <= thresh
+        <= thresh;
+    if !word_ok {
+        return false;
+    }
+    if !profile.speaker_vecs.is_empty() && !candidate_speaker.is_empty() {
+        let spk_thresh = sensitivity_speaker_threshold(sens);
+        let spk_dist = profile
+            .speaker_vecs
+            .iter()
+            .map(|sv| speaker_cosine_distance(sv, candidate_speaker))
+            .fold(f32::MAX, f32::min);
+        return spk_dist <= spk_thresh;
+    }
+    true
 }
 
 #[cfg(target_os = "windows")]
@@ -543,8 +592,8 @@ where
             if last_wake.elapsed() < std::time::Duration::from_secs(2) {
                 continue;
             }
-            let feats = extract_features(&utt);
-            if match_profile(&profile, &feats, s) {
+            let (feats, spk_vec) = extract_features_with_speaker(&utt);
+            if match_profile(&profile, &feats, &spk_vec, s) {
                 last_wake = std::time::Instant::now();
                 notify();
             }
@@ -576,6 +625,7 @@ where
         };
 
         let mut templates: Vec<Vec<Vec<f32>>> = Vec::new();
+        let mut speaker_vecs: Vec<Vec<f32>> = Vec::new();
         for step in 1..=3usize {
             if stop_cl.load(Ordering::Relaxed) {
                 return;
@@ -583,16 +633,20 @@ where
             notify_step(step);
             let thresh = sensitivity_rms_threshold(sens).min(0.016);
             if let Some(utt) = capture_one_utterance(&mut cap, &stop_cl, thresh) {
-                let feats = extract_features(&utt);
-                if !feats.is_empty() {
+                let (feats, spk) = extract_features_with_speaker(&utt);
+                if !feats.is_empty() && !spk.is_empty() {
                     templates.push(feats);
+                    speaker_vecs.push(spk);
                 }
             }
             thread::sleep(std::time::Duration::from_millis(250));
         }
 
         if templates.len() >= 2 {
-            let prof = VoiceProfile { templates };
+            let prof = VoiceProfile {
+                templates,
+                speaker_vecs,
+            };
             let _ = prof.save();
             notify_step(4);
         } else {
@@ -673,15 +727,17 @@ mod tests {
             s_other.push((val * 12000.0) as i16);
         }
 
-        let f1 = extract_features(&s1);
-        let f_other = extract_features(&s_other);
+        let (f1, spk1) = extract_features_with_speaker(&s1);
+        let (f_other, spk_other) = extract_features_with_speaker(&s_other);
         assert!(!f1.is_empty());
         assert!(!f_other.is_empty());
 
         let self_dist = dtw_cosine_distance(&f1, &f1);
         let other_dist = dtw_cosine_distance(&f1, &f_other);
+        let spk_dist = speaker_cosine_distance(&spk1, &spk_other);
         assert!(self_dist < 0.01);
         assert!(other_dist > self_dist);
+        assert!(spk_dist > 0.05);
     }
 
     #[test]
