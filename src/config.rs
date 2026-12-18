@@ -18,6 +18,31 @@ pub enum UiLanguage {
     #[default]
     English,
     Turkish,
+    German,
+    French,
+    Arabic,
+}
+
+impl UiLanguage {
+    pub fn next(self) -> Self {
+        match self {
+            UiLanguage::English => UiLanguage::Turkish,
+            UiLanguage::Turkish => UiLanguage::German,
+            UiLanguage::German => UiLanguage::French,
+            UiLanguage::French => UiLanguage::Arabic,
+            UiLanguage::Arabic => UiLanguage::English,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            UiLanguage::English => "EN · English",
+            UiLanguage::Turkish => "TR · Türkçe",
+            UiLanguage::German => "DE · Deutsch",
+            UiLanguage::French => "FR · Français",
+            UiLanguage::Arabic => "AR · العربية",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

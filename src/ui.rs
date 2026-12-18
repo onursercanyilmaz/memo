@@ -9,6 +9,7 @@ use crate::config::{
 use crate::db::{
     has_snippet_variables, now_unix, ClipItem, ClipKind, Database, FilterTab, Folder,
 };
+use crate::i18n::l10n;
 use crate::paste::{hide_and_paste, register_global_hotkeys, test_register_hotkey};
 use crate::voice::{
     has_voice_profile, set_voice_sensitivity, start_voice_enrollment, start_voice_listener,
@@ -115,6 +116,7 @@ enum UiAction {
     StartVoiceEnroll,
     CycleVoiceSensitivity,
     DeleteVoiceProfile,
+    CycleLanguage,
 }
 
 struct ThemePalette {
@@ -805,6 +807,7 @@ impl AppState {
             return true;
         }
         let pal = palette(self.settings.theme);
+        let tr = l10n(self.settings.language);
         unsafe {
             let (
                 Ok(surface),
@@ -984,12 +987,13 @@ impl AppState {
             let Ok(menu) = CreatePopupMenu() else {
                 return;
             };
-            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_PASTE, PCWSTR(to_wide_null("Yapıştır (Enter)").as_ptr()));
-            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_PLAIN, PCWSTR(to_wide_null("Düz Metin Yapıştır").as_ptr()));
-            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_COPY, PCWSTR(to_wide_null("Sadece Panoya Kopyala").as_ptr()));
+            let tr = l10n(self.settings.language);
+            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_PASTE, PCWSTR(to_wide_null(tr.ctx_paste).as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_PLAIN, PCWSTR(to_wide_null(tr.ctx_plain).as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_COPY, PCWSTR(to_wide_null(tr.ctx_copy).as_ptr()));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_EDIT, PCWSTR(to_wide_null("Düzenle (Ctrl+E)").as_ptr()));
-            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_PIN, PCWSTR(to_wide_null("Sabitle / Kaldır").as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_EDIT, PCWSTR(to_wide_null(tr.ctx_edit).as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_PIN, PCWSTR(to_wide_null(tr.ctx_pin).as_ptr()));
 
             if !self.folders.is_empty() {
                 if let Ok(sub) = CreatePopupMenu() {
@@ -1006,19 +1010,19 @@ impl AppState {
                         sub,
                         MF_STRING,
                         IDM_CTX_CLEAR_FOLDER,
-                        PCWSTR(to_wide_null("Klasörden Çıkar").as_ptr()),
+                        PCWSTR(to_wide_null(tr.ctx_clear_folder).as_ptr()),
                     );
                     let _ = AppendMenuW(
                         menu,
                         MF_POPUP,
                         sub.0 as usize,
-                        PCWSTR(to_wide_null("Klasöre Taşı").as_ptr()),
+                        PCWSTR(to_wide_null(tr.ctx_move_folder).as_ptr()),
                     );
                 }
             }
 
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_DELETE, PCWSTR(to_wide_null("Sil (Delete)").as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_DELETE, PCWSTR(to_wide_null(tr.ctx_delete).as_ptr()));
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -1268,7 +1272,12 @@ impl AppState {
                     let _ = self.settings.save();
                     stop_voice_listener();
                     VoiceProfile::delete();
-                    self.status_message = Some("Ses profili silindi.".into());
+                    self.status_message = Some(l10n(self.settings.language).msg_voice_deleted.into());
+                    self.invalidate();
+                }
+                UiAction::CycleLanguage => {
+                    self.settings.language = self.settings.language.next();
+                    let _ = self.settings.save();
                     self.invalidate();
                 }
                 UiAction::StartRecordKey(target) => {
@@ -1842,6 +1851,7 @@ impl AppState {
         let b_danger = brushes.danger.clone();
 
         let pal = palette(self.settings.theme);
+        let tr = l10n(self.settings.language);
         self.hit_rects.clear();
         let mut hits: Vec<HitRect> = Vec::new();
 
@@ -1916,12 +1926,12 @@ impl AppState {
             );
 
             let search_label = if self.creating_folder {
-                format!("📁 Yeni Klasör Adı: {}|", self.new_folder_name)
+                format!("{} {}|", tr.new_folder_prompt, self.new_folder_name)
             } else if self.search_query.is_empty() {
                 if w < 520.0 {
-                    "Ara... (tıkla = yapıştır)".to_string()
+                    tr.search_placeholder_compact.to_string()
                 } else {
-                    "Ara... (Ctrl+V yapıştır, Ctrl+A seç, ↑↓ gezin)".to_string()
+                    tr.search_placeholder.to_string()
                 }
             } else if self.search_select_all {
                 format!("[{}]", self.search_query)
@@ -1989,7 +1999,7 @@ impl AppState {
                     &rt,
                     &self.fmt_center,
                     save_r,
-                    "Kaydet ↵",
+                    tr.save_enter,
                     &b_accent,
                     &b_accent,
                     &b_text,
@@ -2009,7 +2019,7 @@ impl AppState {
                     &rt,
                     &self.fmt_center,
                     cancel_r,
-                    "İptal",
+                    tr.cancel,
                     &b_hover,
                     &b_border,
                     &b_muted,
@@ -2151,21 +2161,21 @@ impl AppState {
             let tabs_max_x = w - 16.0 - add_btn_w - 6.0;
             let base_tabs: [(&str, FilterTab, f32); 6] = if compact {
                 [
-                    ("Tümü", FilterTab::All, 46.0),
+                    (tr.tab_all, FilterTab::All, 46.0),
                     ("📌", FilterTab::Pinned, 32.0),
-                    ("Metin", FilterTab::Text, 46.0),
-                    ("Görsel", FilterTab::Image, 50.0),
-                    ("Link", FilterTab::Link, 42.0),
-                    ("Dosya", FilterTab::Files, 48.0),
+                    (tr.tab_text, FilterTab::Text, 46.0),
+                    (tr.tab_image, FilterTab::Image, 50.0),
+                    (tr.tab_link, FilterTab::Link, 42.0),
+                    (tr.tab_files, FilterTab::Files, 48.0),
                 ]
             } else {
                 [
-                    ("Tümü", FilterTab::All, 56.0),
-                    ("📌 Sabit", FilterTab::Pinned, 74.0),
-                    ("Metin", FilterTab::Text, 58.0),
-                    ("Görsel", FilterTab::Image, 62.0),
-                    ("Link", FilterTab::Link, 52.0),
-                    ("Dosya", FilterTab::Files, 58.0),
+                    (tr.tab_all, FilterTab::All, 56.0),
+                    (tr.tab_pinned, FilterTab::Pinned, 74.0),
+                    (tr.tab_text, FilterTab::Text, 58.0),
+                    (tr.tab_image, FilterTab::Image, 62.0),
+                    (tr.tab_link, FilterTab::Link, 52.0),
+                    (tr.tab_files, FilterTab::Files, 58.0),
                 ]
             };
             for (label, tab, tw) in base_tabs {
@@ -2284,7 +2294,7 @@ impl AppState {
                 &rt,
                 &self.fmt_center,
                 add_r,
-                if add_btn_w < 50.0 { "+" } else { "+ Klasör" },
+                if add_btn_w < 50.0 { "+" } else { tr.add_folder },
                 if self.creating_folder {
                     &b_accent_soft
                 } else {
@@ -2327,7 +2337,7 @@ impl AppState {
 
             if self.items.is_empty() {
                 rt.DrawText(
-                    &to_wide("Henüz kayıt yok. Bir şey kopyaladığında burada görünecek."),
+                    &to_wide(tr.empty_list),
                     &self.fmt_center,
                     &D2D_RECT_F {
                         left: 16.0,
@@ -2897,7 +2907,7 @@ impl AppState {
                     &rt,
                     &self.fmt_center,
                     btn_plain,
-                    "Düz Metin",
+                    tr.plain_text,
                     &b_surface,
                     &b_border,
                     &b_text,
@@ -2919,7 +2929,7 @@ impl AppState {
                         &rt,
                         &self.fmt_center,
                         btn_open,
-                        "🌐 Aç",
+                        tr.open_url,
                         &b_surface,
                         &b_border,
                         &b_accent,
@@ -2940,7 +2950,7 @@ impl AppState {
                         &rt,
                         &self.fmt_center,
                         btn_edit,
-                        "✏️ Düzenle",
+                        tr.edit,
                         &b_surface,
                         &b_border,
                         &b_text,
@@ -2962,7 +2972,7 @@ impl AppState {
                     &rt,
                     &self.fmt_center,
                     btn_pin,
-                    if item.pinned { "Kaldır" } else { "📌 Sabit" },
+                    if item.pinned { tr.unpin } else { tr.pin },
                     &b_surface,
                     &b_border,
                     if item.pinned { &b_pin } else { &b_text },
@@ -2997,7 +3007,7 @@ impl AppState {
                         &rt,
                         &self.fmt_center,
                         btn_fld,
-                        "📁 Klasör",
+                        tr.folder,
                         &b_surface,
                         &b_border,
                         &b_text,
@@ -3019,7 +3029,7 @@ impl AppState {
                     &rt,
                     &self.fmt_center,
                     btn_del,
-                    "Sil",
+                    tr.delete,
                     &b_surface,
                     &b_border,
                     &b_danger,
@@ -3041,17 +3051,13 @@ impl AppState {
                 msg.clone()
             } else if compact {
                 format!(
-                    "Tıkla: Yapıştır · Sağ Tık: Menü · Toplam: {} ({} sabit)",
-                    total, pinned
+                    "{} · {} ({})",
+                    tr.footer_compact, total, pinned
                 )
             } else {
                 format!(
-                    "↑↓ Gezin · ↵ Yapıştır · {} Düz Metin · {}+1..9 Hızlı · {} Sabit · Toplam: {} ({} sabit)",
-                    self.settings.keybindings.paste_plain.format_display(),
-                    qmod,
-                    self.settings.keybindings.pin_toggle.format_display(),
-                    total,
-                    pinned
+                    "{} · {}+1..9 · {}: {} ({})",
+                    tr.footer_full_fmt, qmod, total, pinned, self.settings.language.label()
                 )
             };
             rt.DrawText(
@@ -3167,27 +3173,27 @@ impl AppState {
 
                 let key_rows = [
                     (
-                        "Global Açma/Kapama Kısayolu",
+                        tr.key_toggle,
                         RecordTarget::ToggleWindow,
                         kb.toggle_window.format_display(),
                     ),
                     (
-                        "Düz Metin Yapıştır",
+                        tr.key_plain,
                         RecordTarget::PastePlain,
                         kb.paste_plain.format_display(),
                     ),
                     (
-                        "Sadece Panoya Kopyala",
+                        tr.key_copy,
                         RecordTarget::CopyOnly,
                         kb.copy_only.format_display(),
                     ),
                     (
-                        "Sabitle / Kaldır",
+                        tr.key_pin,
                         RecordTarget::PinToggle,
                         kb.pin_toggle.format_display(),
                     ),
                     (
-                        "Öğeyi Sil",
+                        tr.key_delete,
                         RecordTarget::DeleteItem,
                         kb.delete_item.format_display(),
                     ),
@@ -3196,7 +3202,7 @@ impl AppState {
                 for (label, target, val) in key_rows {
                     let recording = self.recording_key == Some(target);
                     let btn_text = if recording {
-                        "Tuşlara basın...".to_string()
+                        tr.press_key.to_string()
                     } else {
                         val
                     };
@@ -3236,9 +3242,14 @@ impl AppState {
                 }
 
                 // Other settings toggles
-                let other_rows: [(&str, String, UiAction); 6] = [
+                let other_rows: [(&str, String, UiAction); 7] = [
                     (
-                        "Hızlı Yapıştır (1..9) Tuşu",
+                        tr.set_language,
+                        self.settings.language.label().into(),
+                        UiAction::CycleLanguage,
+                    ),
+                    (
+                        tr.set_quick_mod,
                         match kb.quick_paste_modifier {
                             QuickPasteModifier::Alt => "Alt + 1..9".into(),
                             QuickPasteModifier::Ctrl => "Ctrl + 1..9".into(),
@@ -3246,43 +3257,43 @@ impl AppState {
                         UiAction::CycleQuickMod,
                     ),
                     (
-                        "Pencere Açılış Konumu",
+                        tr.set_win_pos,
                         match self.settings.window_pos {
-                            WindowPositionMode::Center => "Ekran Ortası".into(),
-                            WindowPositionMode::NearCursor => "İmleç Yanı".into(),
-                            WindowPositionMode::RememberLast => "Son Konum".into(),
+                            WindowPositionMode::Center => tr.pos_center.into(),
+                            WindowPositionMode::NearCursor => tr.pos_cursor.into(),
+                            WindowPositionMode::RememberLast => tr.pos_last.into(),
                         },
                         UiAction::CycleWindowPos,
                     ),
                     (
-                        "Maksimum Öğe Limiti",
-                        format!("{} öğe", self.settings.max_items),
+                        tr.set_max_items,
+                        format!("{} {}", self.settings.max_items, tr.items_suffix),
                         UiAction::CycleMaxItems,
                     ),
                     (
-                        "Saklama Süresi (Sabitsiz)",
+                        tr.set_retention,
                         if self.settings.retention_days == 0 {
-                            "Süresiz".into()
+                            tr.forever.into()
                         } else {
-                            format!("{} gün", self.settings.retention_days)
+                            format!("{} {}", self.settings.retention_days, tr.days_suffix)
                         },
                         UiAction::CycleRetentionDays,
                     ),
                     (
-                        "Windows Başlangıcında Başlat",
+                        tr.set_autostart,
                         if self.settings.autostart {
-                            "Açık".into()
+                            tr.on.into()
                         } else {
-                            "Kapalı".into()
+                            tr.off.into()
                         },
                         UiAction::ToggleAutostart,
                     ),
                     (
-                        "Pano Dinleme Durumu",
+                        tr.set_listener,
                         if self.settings.paused {
-                            "Duraklatıldı".into()
+                            tr.paused.into()
                         } else {
-                            "Aktif".into()
+                            tr.active.into()
                         },
                         UiAction::TogglePaused,
                     ),
@@ -3328,11 +3339,11 @@ impl AppState {
                 if sy + 30.0 < modal.bottom {
                     let has_prof = has_voice_profile();
                     let voice_lbl = if self.voice_enrolling > 0 {
-                        format!("🎙️ Kayıt {}/3: 'Memo' de...", self.voice_enrolling)
+                        format!("🎙️ {}/3 'Memo'...", self.voice_enrolling)
                     } else if self.settings.voice_wake_enabled {
-                        "🎙️ Sesle Aç: Açık".into()
+                        tr.voice_on.into()
                     } else {
-                        "🎙️ Sesle Aç: Kapalı".into()
+                        tr.voice_off.into()
                     };
                     let v_toggle_r = D2D_RECT_F {
                         left: modal.left + 20.0,
@@ -3376,7 +3387,7 @@ impl AppState {
                         &rt,
                         &self.fmt_center,
                         v_enroll_r,
-                        if has_prof { "Sesi Yeniden Kaydet" } else { "3× 'Memo' Kaydet" },
+                        if has_prof { tr.voice_rerecord } else { tr.voice_record },
                         &b_hover,
                         &b_border,
                         &b_text,
@@ -3387,9 +3398,9 @@ impl AppState {
                     });
 
                     let sens_lbl = match self.settings.voice_sensitivity {
-                        0 => "Mesafe: Yakın",
-                        2 => "Mesafe: Geniş",
-                        _ => "Mesafe: Orta",
+                        0 => tr.range_close,
+                        2 => tr.range_wide,
+                        _ => tr.range_medium,
                     };
                     let v_sens_r = D2D_RECT_F {
                         left: modal.left + 346.0,

@@ -4,6 +4,7 @@
 mod clipboard;
 mod config;
 mod db;
+mod i18n;
 #[cfg(target_os = "windows")]
 mod paste;
 #[cfg(target_os = "windows")]

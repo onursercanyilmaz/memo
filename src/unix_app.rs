@@ -4,6 +4,7 @@ use crate::config::{
 use crate::db::{
     expand_snippet_variables, now_unix, ClipItem, ClipKind, Database, FilterTab, Folder,
 };
+use crate::i18n::l10n;
 use crate::unix_clipboard::{sha256_hex, start_clipboard_worker, ClipboardCmd, ClipboardEvent};
 use crate::unix_platform::{
     activate_app_and_paste, activate_self_app, frontmost_app_info, hotkey_to_global,
@@ -1173,15 +1174,19 @@ impl eframe::App for UnixMemoApp {
                     self.toggle_pause();
                 }
 
+                let lang_code = match self.settings.language {
+                    UiLanguage::English => "EN",
+                    UiLanguage::Turkish => "TR",
+                    UiLanguage::German => "DE",
+                    UiLanguage::French => "FR",
+                    UiLanguage::Arabic => "AR",
+                };
                 if ui
-                    .button(if is_tr { "TR" } else { "EN" })
-                    .on_hover_text(tr(is_tr, "Switch language (EN / TR)", "Dili değiştir (TR / EN)"))
+                    .button(lang_code)
+                    .on_hover_text(l10n(self.settings.language).set_language)
                     .clicked()
                 {
-                    self.settings.language = match self.settings.language {
-                        UiLanguage::English => UiLanguage::Turkish,
-                        UiLanguage::Turkish => UiLanguage::English,
-                    };
+                    self.settings.language = self.settings.language.next();
                     let _ = self.settings.save();
                 }
 
@@ -1211,13 +1216,14 @@ impl eframe::App for UnixMemoApp {
 
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
+                let loc = l10n(self.settings.language);
                 for (label, tab) in [
-                    (tr(is_tr, "All", "Tümü"), FilterTab::All),
-                    (tr(is_tr, "📌 Pinned", "📌 Sabit"), FilterTab::Pinned),
-                    (tr(is_tr, "Text", "Metin"), FilterTab::Text),
-                    (tr(is_tr, "Image", "Görsel"), FilterTab::Image),
-                    (tr(is_tr, "Link", "Link"), FilterTab::Link),
-                    (tr(is_tr, "Files", "Dosya"), FilterTab::Files),
+                    (loc.tab_all, FilterTab::All),
+                    (loc.tab_pinned, FilterTab::Pinned),
+                    (loc.tab_text, FilterTab::Text),
+                    (loc.tab_image, FilterTab::Image),
+                    (loc.tab_link, FilterTab::Link),
+                    (loc.tab_files, FilterTab::Files),
                 ] {
                     if ui.selectable_label(self.active_tab == tab, label).clicked() {
                         self.active_tab = tab;
@@ -1321,20 +1327,22 @@ impl eframe::App for UnixMemoApp {
                     });
 
                     ui.horizontal(|ui| {
-                        ui.label(tr(is_tr, "Language:", "Dil:"));
-                        if ui
-                            .selectable_label(self.settings.language == UiLanguage::English, "English")
-                            .clicked()
-                        {
-                            self.settings.language = UiLanguage::English;
-                            let _ = self.settings.save();
-                        }
-                        if ui
-                            .selectable_label(self.settings.language == UiLanguage::Turkish, "Türkçe")
-                            .clicked()
-                        {
-                            self.settings.language = UiLanguage::Turkish;
-                            let _ = self.settings.save();
+                        let loc = l10n(self.settings.language);
+                        ui.label(loc.set_language);
+                        for lang_opt in [
+                            UiLanguage::English,
+                            UiLanguage::Turkish,
+                            UiLanguage::German,
+                            UiLanguage::French,
+                            UiLanguage::Arabic,
+                        ] {
+                            if ui
+                                .selectable_label(self.settings.language == lang_opt, lang_opt.label())
+                                .clicked()
+                            {
+                                self.settings.language = lang_opt;
+                                let _ = self.settings.save();
+                            }
                         }
                     });
 
@@ -1557,17 +1565,14 @@ impl eframe::App for UnixMemoApp {
                     ui.separator();
                     // Optional Personal Voice Wake-Word ("Memo")
                     ui.horizontal(|ui| {
+                        let loc = l10n(self.settings.language);
                         let has_prof = has_voice_profile();
                         let voice_lbl = if self.voice_enrolling > 0 {
-                            if is_tr {
-                                format!("🎙 Kayıt {}/3: 'Memo' de...", self.voice_enrolling)
-                            } else {
-                                format!("🎙 Rec {}/3: Say 'Memo'...", self.voice_enrolling)
-                            }
+                            format!("🎙 {}/3 'Memo'...", self.voice_enrolling)
                         } else if self.settings.voice_wake_enabled {
-                            tr(is_tr, "🎙 Voice Wake: ON", "🎙 Sesle Aç: Açık").to_string()
+                            loc.voice_on.to_string()
                         } else {
-                            tr(is_tr, "🎙 Voice Wake: OFF", "🎙 Sesle Aç: Kapalı").to_string()
+                            loc.voice_off.to_string()
                         };
                         if ui.button(voice_lbl).clicked() {
                             if !self.settings.voice_wake_enabled {
@@ -1606,9 +1611,9 @@ impl eframe::App for UnixMemoApp {
                             }
                         }
                         let enroll_lbl = if has_prof {
-                            tr(is_tr, "Re-record", "Yeniden Kaydet")
+                            loc.voice_rerecord
                         } else {
-                            tr(is_tr, "Record 3× 'Memo'", "3× 'Memo' Kaydet")
+                            loc.voice_record
                         };
                         if ui.button(enroll_lbl).clicked() {
                             self.voice_enrolling = 1;
@@ -1625,9 +1630,9 @@ impl eframe::App for UnixMemoApp {
                             );
                         }
                         let sens_lbl = match self.settings.voice_sensitivity {
-                            0 => tr(is_tr, "Range: Close", "Mesafe: Yakın"),
-                            2 => tr(is_tr, "Range: Wide", "Mesafe: Geniş"),
-                            _ => tr(is_tr, "Range: Medium", "Mesafe: Orta"),
+                            0 => loc.range_close,
+                            2 => loc.range_wide,
+                            _ => loc.range_medium,
                         };
                         if ui.button(sens_lbl).clicked() {
                             self.settings.voice_sensitivity =
@@ -1635,7 +1640,7 @@ impl eframe::App for UnixMemoApp {
                             let _ = self.settings.save();
                             set_voice_sensitivity(self.settings.voice_sensitivity);
                         }
-                        if has_prof && ui.button(tr(is_tr, "Delete", "Sil")).clicked() {
+                        if has_prof && ui.button(loc.delete).clicked() {
                             self.settings.voice_wake_enabled = false;
                             let _ = self.settings.save();
                             stop_voice_listener();
@@ -1703,17 +1708,14 @@ impl eframe::App for UnixMemoApp {
                     ui.separator();
                     // Optional Personal Voice Wake-Word ("Memo")
                     ui.horizontal(|ui| {
+                        let loc = l10n(self.settings.language);
                         let has_prof = has_voice_profile();
                         let voice_lbl = if self.voice_enrolling > 0 {
-                            if is_tr {
-                                format!("🎙 Kayıt {}/3: 'Memo' de...", self.voice_enrolling)
-                            } else {
-                                format!("🎙 Rec {}/3: Say 'Memo'...", self.voice_enrolling)
-                            }
+                            format!("🎙 {}/3 'Memo'...", self.voice_enrolling)
                         } else if self.settings.voice_wake_enabled {
-                            tr(is_tr, "🎙 Voice Wake: ON", "🎙 Sesle Aç: Açık").to_string()
+                            loc.voice_on.to_string()
                         } else {
-                            tr(is_tr, "🎙 Voice Wake: OFF", "🎙 Sesle Aç: Kapalı").to_string()
+                            loc.voice_off.to_string()
                         };
                         if ui.button(voice_lbl).clicked() {
                             if !self.settings.voice_wake_enabled {
@@ -1752,9 +1754,9 @@ impl eframe::App for UnixMemoApp {
                             }
                         }
                         let enroll_lbl = if has_prof {
-                            tr(is_tr, "Re-record", "Yeniden Kaydet")
+                            loc.voice_rerecord
                         } else {
-                            tr(is_tr, "Record 3× 'Memo'", "3× 'Memo' Kaydet")
+                            loc.voice_record
                         };
                         if ui.button(enroll_lbl).clicked() {
                             self.voice_enrolling = 1;
@@ -1771,9 +1773,9 @@ impl eframe::App for UnixMemoApp {
                             );
                         }
                         let sens_lbl = match self.settings.voice_sensitivity {
-                            0 => tr(is_tr, "Range: Close", "Mesafe: Yakın"),
-                            2 => tr(is_tr, "Range: Wide", "Mesafe: Geniş"),
-                            _ => tr(is_tr, "Range: Medium", "Mesafe: Orta"),
+                            0 => loc.range_close,
+                            2 => loc.range_wide,
+                            _ => loc.range_medium,
                         };
                         if ui.button(sens_lbl).clicked() {
                             self.settings.voice_sensitivity =
@@ -1781,7 +1783,7 @@ impl eframe::App for UnixMemoApp {
                             let _ = self.settings.save();
                             set_voice_sensitivity(self.settings.voice_sensitivity);
                         }
-                        if has_prof && ui.button(tr(is_tr, "Delete", "Sil")).clicked() {
+                        if has_prof && ui.button(loc.delete).clicked() {
                             self.settings.voice_wake_enabled = false;
                             let _ = self.settings.save();
                             stop_voice_listener();
