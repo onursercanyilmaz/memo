@@ -97,22 +97,6 @@ fn sensitivity_rms_threshold(sens: u8) -> f32 {
     }
 }
 
-fn sensitivity_dtw_threshold(sens: u8) -> f32 {
-    match sens {
-        0 => 0.28,
-        2 => 0.45,
-        _ => 0.36,
-    }
-}
-
-fn sensitivity_speaker_threshold(sens: u8) -> f32 {
-    match sens {
-        0 => 0.025, // Çok sıkı: sadece kendi sesin
-        2 => 0.070,
-        _ => 0.042, // Orta: kendi sesin, başkalarını reddeder
-    }
-}
-
 /// Extracts `(word_frames, speaker_timbre_vec)`:
 /// - `word_frames`: CMS-normalized 16-band log-spectral frames (captures the word "Memo").
 /// - `speaker_timbre_vec`: L2-normalized raw spectral envelope (captures the speaker's vocal formants/timbre).
@@ -264,24 +248,72 @@ pub fn match_profile(
     if candidate_frames.is_empty() || profile.templates.is_empty() {
         return false;
     }
-    let thresh = sensitivity_dtw_threshold(sens);
-    let word_ok = profile
+
+    // Auto-calibrate word DTW threshold from the user's own enrolled templates
+    let mut intra_dtw_max = 0.29f32;
+    for i in 0..profile.templates.len() {
+        for j in (i + 1)..profile.templates.len() {
+            let d = dtw_cosine_distance(&profile.templates[i], &profile.templates[j]);
+            if d < 0.65 && d > intra_dtw_max {
+                intra_dtw_max = d;
+            }
+        }
+    }
+    let dtw_mult = match sens {
+        0 => 1.08,
+        2 => 1.36,
+        _ => 1.22,
+    };
+    let dtw_thresh = (intra_dtw_max * dtw_mult).clamp(0.28, 0.46);
+
+    let best_dtw = profile
         .templates
         .iter()
         .map(|t| dtw_cosine_distance(t, candidate_frames))
-        .fold(f32::MAX, f32::min)
-        <= thresh;
-    if !word_ok {
+        .fold(f32::MAX, f32::min);
+    if best_dtw > dtw_thresh {
         return false;
     }
+
+    // Auto-calibrate speaker timbre sphere around the user's vocal centroid
+    // Note: for N=3 samples, out-of-sample (1 - cos) is ~2x in-sample (1 - cos) to centroid.
     if !profile.speaker_vecs.is_empty() && !candidate_speaker.is_empty() {
-        let spk_thresh = sensitivity_speaker_threshold(sens);
-        let spk_dist = profile
+        let dim = candidate_speaker.len();
+        let valid_vecs: Vec<&Vec<f32>> = profile
             .speaker_vecs
             .iter()
-            .map(|sv| speaker_cosine_distance(sv, candidate_speaker))
-            .fold(f32::MAX, f32::min);
-        return spk_dist <= spk_thresh;
+            .filter(|v| v.len() == dim)
+            .collect();
+        if !valid_vecs.is_empty() {
+            let mut centroid = vec![0.0f32; dim];
+            for v in &valid_vecs {
+                for (k, &val) in v.iter().enumerate() {
+                    centroid[k] += val;
+                }
+            }
+            let c_norm = centroid.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
+            for c in &mut centroid {
+                *c /= c_norm;
+            }
+
+            let mut max_radius = 0.11f32;
+            for v in &valid_vecs {
+                let r = speaker_cosine_distance(v, &centroid);
+                if r > max_radius {
+                    max_radius = r;
+                }
+            }
+            let spk_mult = match sens {
+                0 => 2.15, // Sıkı: kendi ses küren
+                2 => 3.10, // Geniş
+                _ => 2.55, // Orta: kendi ses varyasyonunu kapsar, başkasını eler
+            };
+            let allowed_radius = (max_radius * spk_mult).clamp(0.22, 0.42);
+            let cand_radius = speaker_cosine_distance(candidate_speaker, &centroid);
+            if cand_radius > allowed_radius {
+                return false;
+            }
+        }
     }
     true
 }
@@ -744,11 +776,26 @@ mod tests {
     #[ignore]
     fn test_live_profile_and_mic() {
         if let Some(prof) = VoiceProfile::load() {
-            println!("Loaded {} templates", prof.templates.len());
-            for i in 0..prof.templates.len() {
-                for j in (i + 1)..prof.templates.len() {
-                    let d = dtw_cosine_distance(&prof.templates[i], &prof.templates[j]);
-                    println!("DTW dist template {} vs {}: {:.4}", i, j, d);
+            println!("Loaded {} templates, {} speaker_vecs", prof.templates.len(), prof.speaker_vecs.len());
+            for idx in 0..prof.templates.len() {
+                // Leave-one-out self verification test on user's actual profile!
+                let mut loo = prof.clone();
+                let cand_t = loo.templates.remove(idx);
+                let cand_s = if idx < loo.speaker_vecs.len() {
+                    loo.speaker_vecs.remove(idx)
+                } else {
+                    Vec::new()
+                };
+                let matched = match_profile(&loo, &cand_t, &cand_s, 1);
+                println!("Leave-one-out sample {} match (sens=1): {}", idx, matched);
+                assert!(matched, "User's own sample {} failed leave-one-out match!", idx);
+
+                // Impostor speaker (inverted/shifted formant timbre saying exact same word shape)
+                if !cand_s.is_empty() {
+                    let impostor_s: Vec<f32> = cand_s.iter().rev().copied().collect();
+                    let imp_matched = match_profile(&loo, &cand_t, &impostor_s, 1);
+                    println!("Impostor timbre with exact word {} match: {}", idx, imp_matched);
+                    assert!(!imp_matched, "Impostor speaker should be rejected!");
                 }
             }
         } else {
