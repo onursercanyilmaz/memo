@@ -89,17 +89,17 @@ fn rms_energy(samples: &[i16]) -> f32 {
 
 fn sensitivity_rms_threshold(sens: u8) -> f32 {
     match sens {
-        0 => 0.022, // Yakın / Sıkı
-        2 => 0.008, // Geniş / Hassas
-        _ => 0.014, // Orta
+        0 => 0.012, // Yakın / Sıkı
+        2 => 0.003, // Geniş / Hassas
+        _ => 0.006, // Orta
     }
 }
 
 fn sensitivity_dtw_threshold(sens: u8) -> f32 {
     match sens {
         0 => 0.28,
-        2 => 0.44,
-        _ => 0.36,
+        2 => 0.48,
+        _ => 0.38,
     }
 }
 
@@ -682,5 +682,33 @@ mod tests {
         let other_dist = dtw_cosine_distance(&f1, &f_other);
         assert!(self_dist < 0.01);
         assert!(other_dist > self_dist);
+    }
+
+    #[test]
+    #[ignore]
+    fn test_live_profile_and_mic() {
+        if let Some(prof) = VoiceProfile::load() {
+            println!("Loaded {} templates", prof.templates.len());
+            for i in 0..prof.templates.len() {
+                for j in (i + 1)..prof.templates.len() {
+                    let d = dtw_cosine_distance(&prof.templates[i], &prof.templates[j]);
+                    println!("DTW dist template {} vs {}: {:.4}", i, j, d);
+                }
+            }
+        } else {
+            println!("No voice_profile.json found");
+        }
+        if let Some(mut cap) = AudioCapture::open() {
+            let stop = AtomicBool::new(false);
+            for k in 0..6 {
+                if let Some(chunk) = cap.next_chunk(&stop) {
+                    println!("Chunk {}: len={} rms={:.5}", k, chunk.len(), rms_energy(&chunk));
+                } else {
+                    println!("Chunk {}: None", k);
+                }
+            }
+        } else {
+            println!("AudioCapture::open() FAILED!");
+        }
     }
 }
