@@ -239,6 +239,8 @@ pub struct Settings {
     pub autostart: bool,
     pub paused: bool,
     pub pin_window: bool,
+    pub voice_wake_enabled: bool,
+    pub voice_sensitivity: u8, // 0 = Yakın (Sıkı), 1 = Orta, 2 = Geniş
     pub blacklisted_apps: Vec<String>,
     pub keybindings: KeyBindings,
 }
@@ -260,6 +262,8 @@ impl Default for Settings {
             autostart: false,
             paused: false,
             pin_window: false,
+            voice_wake_enabled: false,
+            voice_sensitivity: 1,
             blacklisted_apps: vec![
                 "keepass.exe".into(),
                 "keepassxc.exe".into(),

@@ -9,19 +9,30 @@ use std::os::windows::ffi::OsStringExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, GlobalFree, HANDLE, HGLOBAL, HWND};
+use windows::core::{implement, HRESULT, PCWSTR};
+use windows::Win32::Foundation::{
+    CloseHandle, GlobalFree, BOOL, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DV_E_FORMATETC,
+    E_NOTIMPL, HANDLE, HGLOBAL, HWND, S_FALSE, S_OK,
+};
 use windows::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_BITFIELDS, BI_RGB};
+use windows::Win32::System::Com::{
+    IAdviseSink, IDataObject, IDataObject_Impl, IEnumFORMATETC, DATADIR_GET, DVASPECT_CONTENT,
+    FORMATETC, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL,
+};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT};
+use windows::Win32::System::Ole::{
+    DoDragDrop, IDropSource, IDropSource_Impl, CF_DIB, CF_HDROP, CF_UNICODETEXT, DROPEFFECT,
+    DROPEFFECT_COPY,
+};
+use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows::Win32::UI::Shell::{DragQueryFileW, DROPFILES, HDROP};
+use windows::Win32::UI::Shell::{DragQueryFileW, SHCreateStdEnumFmtEtc, DROPFILES, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 static IGNORE_NEXT_UPDATE: AtomicBool = AtomicBool::new(false);
@@ -651,6 +662,247 @@ fn encode_rgba_to_dib(w: i32, h: i32, rgba: &ImageBuffer<Rgba<u8>, Vec<u8>>) -> 
         }
     }
     buf
+}
+
+#[implement(IDropSource)]
+struct MemoDropSource;
+
+impl IDropSource_Impl for MemoDropSource_Impl {
+    fn QueryContinueDrag(
+        &self,
+        f_escape_pressed: BOOL,
+        grf_key_state: MODIFIERKEYS_FLAGS,
+    ) -> HRESULT {
+        if f_escape_pressed.as_bool() {
+            return DRAGDROP_S_CANCEL;
+        }
+        // MK_LBUTTON = 0x0001
+        if (grf_key_state.0 & 0x0001) == 0 {
+            return DRAGDROP_S_DROP;
+        }
+        S_OK
+    }
+
+    fn GiveFeedback(&self, _dw_effect: DROPEFFECT) -> HRESULT {
+        // DRAGDROP_S_USEDEFAULTCURSORS = 0x00040102
+        HRESULT(0x00040102u32 as i32)
+    }
+}
+
+#[implement(IDataObject)]
+struct MemoDataObject {
+    text_utf16: Option<Vec<u8>>,
+    hdrop_bytes: Option<Vec<u8>>,
+}
+
+impl MemoDataObject {
+    fn build_formats(&self) -> Vec<FORMATETC> {
+        let mut fmts = Vec::new();
+        if self.hdrop_bytes.is_some() {
+            fmts.push(FORMATETC {
+                cfFormat: CF_HDROP.0,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL.0 as u32,
+            });
+        }
+        if self.text_utf16.is_some() {
+            fmts.push(FORMATETC {
+                cfFormat: CF_UNICODETEXT.0,
+                ptd: std::ptr::null_mut(),
+                dwAspect: DVASPECT_CONTENT.0,
+                lindex: -1,
+                tymed: TYMED_HGLOBAL.0 as u32,
+            });
+        }
+        fmts
+    }
+}
+
+impl IDataObject_Impl for MemoDataObject_Impl {
+    fn GetData(&self, pformatetcin: *const FORMATETC) -> windows::core::Result<STGMEDIUM> {
+        if pformatetcin.is_null() {
+            return Err(DV_E_FORMATETC.into());
+        }
+        let fmt = unsafe { &*pformatetcin };
+        if (fmt.tymed & (TYMED_HGLOBAL.0 as u32)) == 0 {
+            return Err(DV_E_FORMATETC.into());
+        }
+        if fmt.cfFormat == CF_HDROP.0 {
+            if let Some(ref bytes) = self.hdrop_bytes {
+                if let Some(hg) = alloc_global_bytes(bytes) {
+                    return Ok(STGMEDIUM {
+                        tymed: TYMED_HGLOBAL.0 as u32,
+                        u: STGMEDIUM_0 { hGlobal: hg },
+                        pUnkForRelease: std::mem::ManuallyDrop::new(None),
+                    });
+                }
+            }
+        }
+        if fmt.cfFormat == CF_UNICODETEXT.0 {
+            if let Some(ref bytes) = self.text_utf16 {
+                if let Some(hg) = alloc_global_bytes(bytes) {
+                    return Ok(STGMEDIUM {
+                        tymed: TYMED_HGLOBAL.0 as u32,
+                        u: STGMEDIUM_0 { hGlobal: hg },
+                        pUnkForRelease: std::mem::ManuallyDrop::new(None),
+                    });
+                }
+            }
+        }
+        Err(DV_E_FORMATETC.into())
+    }
+
+    fn GetDataHere(
+        &self,
+        _pformatetc: *const FORMATETC,
+        _pmedium: *mut STGMEDIUM,
+    ) -> windows::core::Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+
+    fn QueryGetData(&self, pformatetc: *const FORMATETC) -> HRESULT {
+        if pformatetc.is_null() {
+            return DV_E_FORMATETC;
+        }
+        let fmt = unsafe { &*pformatetc };
+        if (fmt.tymed & (TYMED_HGLOBAL.0 as u32)) == 0 {
+            return DV_E_FORMATETC;
+        }
+        if fmt.cfFormat == CF_HDROP.0 && self.hdrop_bytes.is_some() {
+            return S_OK;
+        }
+        if fmt.cfFormat == CF_UNICODETEXT.0 && self.text_utf16.is_some() {
+            return S_OK;
+        }
+        DV_E_FORMATETC
+    }
+
+    fn GetCanonicalFormatEtc(
+        &self,
+        _pformatectin: *const FORMATETC,
+        pformatetcout: *mut FORMATETC,
+    ) -> HRESULT {
+        if !pformatetcout.is_null() {
+            unsafe {
+                (*pformatetcout).ptd = std::ptr::null_mut();
+            }
+        }
+        // DATA_S_SAMEFORMATETC
+        HRESULT(0x00040130u32 as i32)
+    }
+
+    fn SetData(
+        &self,
+        _pformatetc: *const FORMATETC,
+        _pmedium: *const STGMEDIUM,
+        _frelease: BOOL,
+    ) -> windows::core::Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+
+    fn EnumFormatEtc(&self, dwdirection: u32) -> windows::core::Result<IEnumFORMATETC> {
+        if dwdirection != DATADIR_GET.0 as u32 {
+            return Err(E_NOTIMPL.into());
+        }
+        let fmts = self.build_formats();
+        unsafe { SHCreateStdEnumFmtEtc(&fmts) }
+    }
+
+    fn DAdvise(
+        &self,
+        _pformatetc: *const FORMATETC,
+        _advf: u32,
+        _padvsink: Option<&IAdviseSink>,
+    ) -> windows::core::Result<u32> {
+        Err(HRESULT(0x80040003u32 as i32).into())
+    }
+
+    fn DUnadvise(&self, _dwconnection: u32) -> windows::core::Result<()> {
+        Err(HRESULT(0x80040003u32 as i32).into())
+    }
+
+    fn EnumDAdvise(&self) -> windows::core::Result<windows::Win32::System::Com::IEnumSTATDATA> {
+        Err(HRESULT(0x80040003u32 as i32).into())
+    }
+}
+
+fn build_hdrop_bytes(paths: &[String]) -> Option<Vec<u8>> {
+    if paths.is_empty() {
+        return None;
+    }
+    let mut wide_list: Vec<u16> = Vec::new();
+    for p in paths {
+        wide_list.extend(p.encode_utf16());
+        wide_list.push(0);
+    }
+    wide_list.push(0);
+    let df_size = std::mem::size_of::<DROPFILES>();
+    let total = df_size + wide_list.len() * 2;
+    let mut buf = vec![0u8; total];
+    let df = unsafe { &mut *(buf.as_mut_ptr() as *mut DROPFILES) };
+    df.pFiles = df_size as u32;
+    df.fWide = true.into();
+    let src = unsafe {
+        std::slice::from_raw_parts(wide_list.as_ptr() as *const u8, wide_list.len() * 2)
+    };
+    buf[df_size..].copy_from_slice(src);
+    Some(buf)
+}
+
+pub fn start_ole_drag(item: &ClipItem) {
+    let hdrop_bytes = match item.kind {
+        ClipKind::Image => {
+            if let Some(ref rel) = item.image_path {
+                let p = images_dir().join(rel);
+                if p.exists() {
+                    build_hdrop_bytes(&[p.to_string_lossy().to_string()])
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        }
+        ClipKind::Files => {
+            let paths: Vec<String> = item
+                .content_text
+                .lines()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            build_hdrop_bytes(&paths)
+        }
+        _ => None,
+    };
+
+    let text_utf16 = if item.kind != ClipKind::Image {
+        let final_text = expand_snippet_variables(&item.content_text);
+        let wide = to_wide_null(&final_text);
+        let bytes = unsafe {
+            std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2).to_vec()
+        };
+        Some(bytes)
+    } else {
+        None
+    };
+
+    if hdrop_bytes.is_none() && text_utf16.is_none() {
+        return;
+    }
+
+    unsafe {
+        let data_obj: IDataObject = MemoDataObject {
+            text_utf16,
+            hdrop_bytes,
+        }
+        .into();
+        let drop_src: IDropSource = MemoDropSource.into();
+        let mut effect = DROPEFFECT(0);
+        let _ = DoDragDrop(&data_obj, &drop_src, DROPEFFECT_COPY, &mut effect);
+    }
+    let _ = S_FALSE;
 }
 
 #[cfg(test)]

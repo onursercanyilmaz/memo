@@ -10,6 +10,8 @@ mod paste;
 mod tray;
 #[cfg(target_os = "windows")]
 mod ui;
+#[cfg(target_os = "windows")]
+mod voice;
 #[cfg(not(target_os = "windows"))]
 mod unix_app;
 #[cfg(not(target_os = "windows"))]
@@ -19,7 +21,7 @@ mod unix_platform;
 
 #[cfg(target_os = "windows")]
 mod win_app {
-    use crate::clipboard::{process_raw_clipboard, read_raw_clipboard, RawClipboard};
+    use crate::clipboard::{process_raw_clipboard, read_raw_clipboard, start_ole_drag, RawClipboard};
     use crate::config::{db_path, images_dir, Settings};
     use crate::db::Database;
     use crate::paste::{
@@ -30,20 +32,27 @@ mod win_app {
         TrayIcon, IDM_CLEAR, IDM_EXIT, IDM_OPEN, IDM_PAUSE, IDM_SETTINGS, WM_TRAYICON,
     };
     use crate::ui::{AppState, WIN_HEIGHT, WIN_WIDTH};
+    use crate::voice::{
+        has_voice_profile, start_voice_listener, stop_voice_listener, WM_VOICE_ENROLL_PROGRESS,
+        WM_VOICE_WAKE,
+    };
     use std::cell::RefCell;
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
     use std::sync::mpsc;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
-    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::Win32::UI::HiDpi::{
         GetDpiForWindow, SetProcessDpiAwarenessContext,
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW,
         GetWindowRect, LoadCursorW, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW,
@@ -51,10 +60,10 @@ mod win_app {
         HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP,
         HTTOPLEFT, HTTOPRIGHT, HWND_TOPMOST, IDC_ARROW, MINMAXINFO, MSG, SWP_NOACTIVATE,
         SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR,
-        WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-        WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK,
-        WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT,
-        WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW, WS_EX_APPWINDOW,
+        WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES,
+        WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+        WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW, WS_EX_APPWINDOW,
         WS_EX_TOPMOST, WS_POPUP,
     };
 
@@ -65,6 +74,7 @@ mod win_app {
         static APP: RefCell<Option<AppState>> = const { RefCell::new(None) };
         static TRAY: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
         static CLIP_TX: RefCell<Option<mpsc::Sender<(RawClipboard, usize, u32)>>> = const { RefCell::new(None) };
+        static DRAG_CANDIDATE: RefCell<Option<(f32, f32, usize)>> = const { RefCell::new(None) };
     }
 
 fn to_wide_null(s: &str) -> Vec<u16> {
@@ -184,12 +194,18 @@ unsafe extern "system" fn wnd_proc(
             );
             let _ = register_global_hotkeys(hwnd, &settings.keybindings);
             let paused = settings.paused;
+            let voice_on = settings.voice_wake_enabled;
+            let voice_sens = settings.voice_sensitivity;
             APP.with(|cell| {
                 *cell.borrow_mut() = Some(AppState::new(hwnd, db, settings));
             });
             TRAY.with(|t| {
                 *t.borrow_mut() = Some(TrayIcon::new(hwnd, paused));
             });
+            DragAcceptFiles(hwnd, true);
+            if voice_on && has_voice_profile() {
+                start_voice_listener(hwnd, voice_sens);
+            }
 
             let (tx, rx) = mpsc::channel::<(RawClipboard, usize, u32)>();
             let hwnd_val = hwnd.0 as isize;
@@ -231,6 +247,58 @@ unsafe extern "system" fn wnd_proc(
                 CLIP_TX.with(|c| {
                     if let Some(ref tx) = *c.borrow() {
                         let _ = tx.send(payload);
+                    }
+                });
+            }
+            LRESULT(0)
+        }
+        WM_VOICE_WAKE => {
+            let already_vis = APP.with(|cell| {
+                cell.try_borrow()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|a| a.visible))
+                    .unwrap_or(false)
+            });
+            if !already_vis {
+                open_window(hwnd, false);
+            }
+            LRESULT(0)
+        }
+        WM_VOICE_ENROLL_PROGRESS => {
+            APP.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(ref mut app) = *guard {
+                        app.on_voice_enroll_progress(wparam.0);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_DROPFILES => {
+            let hdrop = HDROP(wparam.0 as *mut _);
+            let count = DragQueryFileW(hdrop, 0xFFFFFFFF, None);
+            let mut paths = Vec::with_capacity(count as usize);
+            for i in 0..count {
+                let len = DragQueryFileW(hdrop, i, None);
+                if len == 0 {
+                    continue;
+                }
+                let mut buf = vec![0u16; (len + 1) as usize];
+                DragQueryFileW(hdrop, i, Some(&mut buf));
+                let s = OsString::from_wide(&buf[..len as usize])
+                    .to_string_lossy()
+                    .to_string();
+                if !s.is_empty() {
+                    paths.push(s);
+                }
+            }
+            DragFinish(hdrop);
+            if !paths.is_empty() {
+                APP.with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        if let Some(ref mut app) = *guard {
+                            app.add_dropped_files(paths);
+                        }
                     }
                 });
             }
@@ -471,6 +539,30 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_MOUSEMOVE => {
             let (x, y) = get_xy(hwnd, lparam);
+            if (wparam.0 & 1) != 0 {
+                let start_item = DRAG_CANDIDATE.with(|dc| {
+                    if let Some((sx, sy, idx)) = *dc.borrow() {
+                        if (x - sx).abs() > 8.0 || (y - sy).abs() > 8.0 {
+                            *dc.borrow_mut() = None;
+                            return Some(idx);
+                        }
+                    }
+                    None
+                });
+                if let Some(idx) = start_item {
+                    let item_opt = APP.with(|cell| {
+                        cell.try_borrow()
+                            .ok()
+                            .and_then(|g| g.as_ref().and_then(|a| a.items.get(idx).cloned()))
+                    });
+                    if let Some(item) = item_opt {
+                        start_ole_drag(&item);
+                        return LRESULT(0);
+                    }
+                }
+            } else {
+                DRAG_CANDIDATE.with(|dc| *dc.borrow_mut() = None);
+            }
             APP.with(|cell| {
                 if let Some(ref mut app) = *cell.borrow_mut() {
                     app.on_mouse_move(x, y);
@@ -478,15 +570,28 @@ unsafe extern "system" fn wnd_proc(
             });
             LRESULT(0)
         }
+        WM_LBUTTONUP => {
+            DRAG_CANDIDATE.with(|dc| *dc.borrow_mut() = None);
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN => {
             let (x, y) = get_xy(hwnd, lparam);
-            let start_drag = APP.with(|cell| {
+            let (start_drag, drag_idx) = APP.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(ref mut app) = *guard {
-                        return app.on_click(x, y, false);
+                        let d = app.on_click(x, y, false);
+                        let item_idx = if !d && !app.is_compact() && !app.show_settings {
+                            app.hit_item_at(x, y)
+                        } else {
+                            None
+                        };
+                        return (d, item_idx);
                     }
                 }
-                false
+                (false, None)
+            });
+            DRAG_CANDIDATE.with(|dc| {
+                *dc.borrow_mut() = drag_idx.map(|idx| (x, y, idx));
             });
             if start_drag {
                 let _ = ReleaseCapture();
@@ -543,6 +648,7 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_DESTROY => {
+            stop_voice_listener();
             unregister_global_hotkeys(hwnd);
             let _ = RemoveClipboardFormatListener(hwnd);
             CLIP_TX.with(|c| {
@@ -564,7 +670,7 @@ unsafe extern "system" fn wnd_proc(
 pub fn run() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let _ = OleInitialize(None);
 
         // Single-instance guard: if already running, bring existing window to front
         let mutex_name = to_wide_null("Local\\MemoClipboardManagerMutex");
@@ -576,7 +682,7 @@ pub fn run() {
                     let _ = PostMessageW(existing, WM_COMMAND, WPARAM(IDM_OPEN), LPARAM(0));
                 }
             }
-            CoUninitialize();
+            OleUninitialize();
             return;
         }
 
@@ -622,7 +728,7 @@ pub fn run() {
             DispatchMessageW(&msg);
         }
 
-        CoUninitialize();
+        OleUninitialize();
     }
 }
 }

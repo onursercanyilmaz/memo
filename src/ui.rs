@@ -10,6 +10,10 @@ use crate::db::{
     has_snippet_variables, now_unix, ClipItem, ClipKind, Database, FilterTab, Folder,
 };
 use crate::paste::{hide_and_paste, register_global_hotkeys, test_register_hotkey};
+use crate::voice::{
+    has_voice_profile, set_voice_sensitivity, start_voice_enrollment, start_voice_listener,
+    stop_voice_listener, VoiceProfile,
+};
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -107,6 +111,10 @@ enum UiAction {
     ClearSearch,
     DeleteFolder(i64),
     ToggleCompactMode,
+    ToggleVoiceWake,
+    StartVoiceEnroll,
+    CycleVoiceSensitivity,
+    DeleteVoiceProfile,
 }
 
 struct ThemePalette {
@@ -269,6 +277,7 @@ pub struct AppState {
     hover_idx: Option<usize>,
     logical_w: f32,
     logical_h: f32,
+    voice_enrolling: u8,
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -448,6 +457,7 @@ impl AppState {
             hover_idx: None,
             logical_w: init_w,
             logical_h: init_h,
+            voice_enrolling: 0,
         };
         state.apply_dwm_style();
         state.reload_data();
@@ -593,6 +603,70 @@ impl AppState {
 
     pub fn is_compact(&self) -> bool {
         self.logical_w < 580.0
+    }
+
+    pub fn hit_item_at(&self, x: f32, y: f32) -> Option<usize> {
+        for h in &self.hit_rects {
+            if x >= h.rect.left && x <= h.rect.right && y >= h.rect.top && y <= h.rect.bottom {
+                if let UiAction::SelectItem(idx) = h.action {
+                    return Some(idx);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn add_dropped_files(&mut self, paths: Vec<String>) {
+        if paths.is_empty() {
+            return;
+        }
+        let count = paths.len();
+        let joined = paths.join("\n");
+        let hash = sha256_text(&format!("files:{}", joined));
+        let clip = crate::db::NewClip {
+            kind: ClipKind::Files,
+            content_text: joined.clone(),
+            html_data: None,
+            rtf_data: None,
+            image_path: None,
+            image_width: 0,
+            image_height: 0,
+            file_paths: Some(joined),
+            source_app: "Drag&Drop".to_string(),
+            content_hash: hash,
+        };
+        if let Ok(id) = self.db.upsert_clip(clip) {
+            if let FilterTab::Folder(fid) = self.active_tab {
+                let _ = self.db.set_clip_folder(id, Some(fid));
+            }
+            self.reload_data();
+            self.status_message = Some(format!("{} dosya panoya eklendi.", count));
+            self.invalidate();
+        }
+    }
+
+    pub fn on_voice_enroll_progress(&mut self, step: usize) {
+        match step {
+            1..=3 => {
+                self.voice_enrolling = step as u8;
+                self.status_message = Some(format!(
+                    "Ses kaydı {}/3: Şimdi mikrofona 'Memo' deyin...",
+                    step
+                ));
+            }
+            4 => {
+                self.voice_enrolling = 0;
+                self.settings.voice_wake_enabled = true;
+                let _ = self.settings.save();
+                start_voice_listener(self.hwnd, self.settings.voice_sensitivity);
+                self.status_message = Some("Kişisel ses profili kaydedildi ve aktif edildi!".into());
+            }
+            _ => {
+                self.voice_enrolling = 0;
+                self.status_message = Some("Ses kaydı tamamlanamadı (mikrofonu kontrol edin).".into());
+            }
+        }
+        self.invalidate();
     }
 
     pub fn current_visible_rows(&self) -> usize {
@@ -1154,6 +1228,48 @@ impl AppState {
                 }
                 UiAction::ToggleCompactMode => {
                     self.toggle_compact_mode();
+                }
+                UiAction::ToggleVoiceWake => {
+                    if !self.settings.voice_wake_enabled {
+                        if has_voice_profile() {
+                            self.settings.voice_wake_enabled = true;
+                            let _ = self.settings.save();
+                            start_voice_listener(self.hwnd, self.settings.voice_sensitivity);
+                            self.status_message = Some("Sesle açma ('Memo') aktif edildi.".into());
+                        } else {
+                            self.voice_enrolling = 1;
+                            self.status_message =
+                                Some("Ses kaydı 1/3: Şimdi mikrofona 'Memo' deyin...".into());
+                            start_voice_enrollment(self.hwnd, self.settings.voice_sensitivity);
+                        }
+                    } else {
+                        self.settings.voice_wake_enabled = false;
+                        let _ = self.settings.save();
+                        stop_voice_listener();
+                        self.status_message = Some("Sesle açma kapatıldı.".into());
+                    }
+                    self.invalidate();
+                }
+                UiAction::StartVoiceEnroll => {
+                    self.voice_enrolling = 1;
+                    self.status_message =
+                        Some("Ses kaydı 1/3: Şimdi mikrofona 'Memo' deyin...".into());
+                    start_voice_enrollment(self.hwnd, self.settings.voice_sensitivity);
+                    self.invalidate();
+                }
+                UiAction::CycleVoiceSensitivity => {
+                    self.settings.voice_sensitivity = (self.settings.voice_sensitivity + 1) % 3;
+                    let _ = self.settings.save();
+                    set_voice_sensitivity(self.settings.voice_sensitivity);
+                    self.invalidate();
+                }
+                UiAction::DeleteVoiceProfile => {
+                    self.settings.voice_wake_enabled = false;
+                    let _ = self.settings.save();
+                    stop_voice_listener();
+                    VoiceProfile::delete();
+                    self.status_message = Some("Ses profili silindi.".into());
+                    self.invalidate();
                 }
                 UiAction::StartRecordKey(target) => {
                     self.recording_key = Some(target);
@@ -3045,8 +3161,8 @@ impl AppState {
                     action: UiAction::CloseSettings,
                 });
 
-                let mut sy = modal.top + 52.0;
-                let row_step = 30.0;
+                let mut sy = modal.top + 48.0;
+                let row_step = 27.0;
                 let kb = &self.settings.keybindings;
 
                 let key_rows = [
@@ -3205,6 +3321,117 @@ impl AppState {
                         rect: btn_r,
                         action: act,
                     });
+                    sy += row_step;
+                }
+
+                // Voice Wake-Word row (Optional, personal voice profile)
+                if sy + 30.0 < modal.bottom {
+                    let has_prof = has_voice_profile();
+                    let voice_lbl = if self.voice_enrolling > 0 {
+                        format!("🎙️ Kayıt {}/3: 'Memo' de...", self.voice_enrolling)
+                    } else if self.settings.voice_wake_enabled {
+                        "🎙️ Sesle Aç: Açık".into()
+                    } else {
+                        "🎙️ Sesle Aç: Kapalı".into()
+                    };
+                    let v_toggle_r = D2D_RECT_F {
+                        left: modal.left + 20.0,
+                        top: sy + 2.0,
+                        right: modal.left + 190.0,
+                        bottom: sy + 26.0,
+                    };
+                    Self::draw_pill(
+                        &rt,
+                        &self.fmt_center,
+                        v_toggle_r,
+                        &voice_lbl,
+                        if self.settings.voice_wake_enabled || self.voice_enrolling > 0 {
+                            &b_accent_soft
+                        } else {
+                            &b_hover
+                        },
+                        if self.settings.voice_wake_enabled || self.voice_enrolling > 0 {
+                            &b_accent
+                        } else {
+                            &b_border
+                        },
+                        if self.settings.voice_wake_enabled || self.voice_enrolling > 0 {
+                            &b_accent
+                        } else {
+                            &b_text
+                        },
+                    );
+                    hits.push(HitRect {
+                        rect: v_toggle_r,
+                        action: UiAction::ToggleVoiceWake,
+                    });
+
+                    let v_enroll_r = D2D_RECT_F {
+                        left: modal.left + 198.0,
+                        top: sy + 2.0,
+                        right: modal.left + 338.0,
+                        bottom: sy + 26.0,
+                    };
+                    Self::draw_pill(
+                        &rt,
+                        &self.fmt_center,
+                        v_enroll_r,
+                        if has_prof { "Sesi Yeniden Kaydet" } else { "3× 'Memo' Kaydet" },
+                        &b_hover,
+                        &b_border,
+                        &b_text,
+                    );
+                    hits.push(HitRect {
+                        rect: v_enroll_r,
+                        action: UiAction::StartVoiceEnroll,
+                    });
+
+                    let sens_lbl = match self.settings.voice_sensitivity {
+                        0 => "Mesafe: Yakın",
+                        2 => "Mesafe: Geniş",
+                        _ => "Mesafe: Orta",
+                    };
+                    let v_sens_r = D2D_RECT_F {
+                        left: modal.left + 346.0,
+                        top: sy + 2.0,
+                        right: modal.left + 456.0,
+                        bottom: sy + 26.0,
+                    };
+                    Self::draw_pill(
+                        &rt,
+                        &self.fmt_center,
+                        v_sens_r,
+                        sens_lbl,
+                        &b_hover,
+                        &b_border,
+                        &b_muted,
+                    );
+                    hits.push(HitRect {
+                        rect: v_sens_r,
+                        action: UiAction::CycleVoiceSensitivity,
+                    });
+
+                    if has_prof {
+                        let v_del_r = D2D_RECT_F {
+                            left: modal.left + 464.0,
+                            top: sy + 2.0,
+                            right: modal.left + 516.0,
+                            bottom: sy + 26.0,
+                        };
+                        Self::draw_pill(
+                            &rt,
+                            &self.fmt_center,
+                            v_del_r,
+                            "Sil",
+                            &b_hover,
+                            &b_border,
+                            &b_danger,
+                        );
+                        hits.push(HitRect {
+                            rect: v_del_r,
+                            action: UiAction::DeleteVoiceProfile,
+                        });
+                    }
                     sy += row_step;
                 }
 
