@@ -82,6 +82,20 @@
 
 ## Installation
 
+### Quick Install via Package Managers
+
+**Scoop (Windows):**
+```powershell
+scoop bucket add memo https://github.com/onursercanyilmaz/memo
+scoop install memo
+```
+
+**Homebrew (macOS):**
+```bash
+brew tap onursercanyilmaz/memo https://github.com/onursercanyilmaz/memo
+brew install --cask memo
+```
+
 ### Quick Install via npm / npx (Windows, macOS & Linux)
 
 Requires [Node.js 18+](https://nodejs.org/). Ships prebuilt native binaries for `win32-x64`, `macos-arm64`, `macos-x64`, and `linux-x64` directly inside the package:

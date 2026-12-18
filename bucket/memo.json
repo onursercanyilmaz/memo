@@ -1,0 +1,29 @@
+{
+  "version": "1.0.0",
+  "description": "Ultra-lightweight, blazing-fast open-source clipboard manager built with pure Rust",
+  "homepage": "https://onursercanyilmaz.github.io/memo/",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/onursercanyilmaz/memo/releases/download/v1.0.0/Memo-Portable-1.0.0.exe#/memo.exe",
+      "hash": "823ab831d639f0242debc2a9a9829194cc39e6dfebb3721e16e0807104f80389"
+    }
+  },
+  "bin": "memo.exe",
+  "shortcuts": [
+    [
+      "memo.exe",
+      "Memo"
+    ]
+  ],
+  "checkver": {
+    "github": "https://github.com/onursercanyilmaz/memo"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/onursercanyilmaz/memo/releases/download/v$version/Memo-Portable-$version.exe#/memo.exe"
+      }
+    }
+  }
+}

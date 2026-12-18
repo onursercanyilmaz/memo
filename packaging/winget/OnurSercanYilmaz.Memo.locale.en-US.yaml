@@ -1,0 +1,26 @@
+PackageIdentifier: OnurSercanYilmaz.Memo
+PackageVersion: 1.0.0
+PackageLocale: en-US
+Publisher: Onur Sercan Yilmaz
+PublisherUrl: https://github.com/onursercanyilmaz
+PublisherSupportUrl: https://github.com/onursercanyilmaz/memo/issues
+PackageName: Memo
+PackageUrl: https://onursercanyilmaz.github.io/memo/
+License: MIT
+LicenseUrl: https://github.com/onursercanyilmaz/memo/blob/main/LICENSE
+ShortDescription: Ultra-lightweight, blazing-fast open-source clipboard manager built with pure Rust.
+Description: >-
+  Memo is a modern, open-source alternative to Ditto for Windows, macOS, and Linux,
+  built with pure Rust. Features zero-polling native capture, SQLite + FTS5 full-text search,
+  customizable global hotkeys, folders, drag-and-drop, resizable single-line compact mode,
+  and optional local speaker-verified voice wake-word activation.
+Moniker: memo-clipboard
+Tags:
+  - clipboard
+  - clipboard-manager
+  - ditto
+  - productivity
+  - rust
+ReleaseNotesUrl: https://github.com/onursercanyilmaz/memo/releases/tag/v1.0.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

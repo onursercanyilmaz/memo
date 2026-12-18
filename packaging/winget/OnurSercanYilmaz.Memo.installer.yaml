@@ -1,0 +1,11 @@
+PackageIdentifier: OnurSercanYilmaz.Memo
+PackageVersion: 1.0.0
+InstallerType: inno
+Scope: user
+UpgradeBehavior: install
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/onursercanyilmaz/memo/releases/download/v1.0.0/Memo-Setup-1.0.0.exe
+    InstallerSha256: 3ac7709f4a0fdfb8878793fc0c00871e6c859c211d3eb09ca974d4c61b799cd8
+ManifestType: installer
+ManifestVersion: 1.6.0
