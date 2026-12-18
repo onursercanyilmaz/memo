@@ -52,8 +52,8 @@
           <a href="#compare" data-i18n="nav.compare">vs Ditto</a>
           <a href="#download" data-i18n="nav.download">Download</a>
           <a href="#shortcuts" data-i18n="nav.shortcuts">Shortcuts</a>
-          <a href="privacy.html">Privacy</a>
-          <a href="terms.html">Terms</a>
+          <a href="privacy.html" data-i18n="nav.privacy">Privacy</a>
+          <a href="terms.html" data-i18n="nav.terms">Terms</a>
         </nav>
         <div class="nav-actions">
           <button id="langToggle" class="lang-btn" type="button">TR / EN</button>
@@ -106,16 +106,16 @@
         <!-- Interactive Live UI Preview -->
         <div class="mockup-shell" id="mockupShell">
           <div class="mock-top">
-            <div class="mock-search">Search... (Ctrl+V paste, Ctrl+A select, ↑↓ navigate)</div>
+            <div class="mock-search" data-i18n="mock.search">Search... (Ctrl+V paste, Ctrl+A select, ↑↓ navigate)</div>
             <button class="mock-icon-btn" title="Compact / Normal">⊟</button>
             <button class="mock-icon-btn" title="Pin Always on Top">📌</button>
             <button class="mock-icon-btn" id="mockThemeBtn" title="Toggle Dark/Light">☀</button>
           </div>
           <div class="mock-tabs">
-            <button class="mock-tab active" data-filter="all">All</button>
-            <button class="mock-tab" data-filter="pin">📌 Pinned</button>
-            <button class="mock-tab" data-filter="code">Code</button>
-            <button class="mock-tab" data-filter="color">Color</button>
+            <button class="mock-tab active" data-filter="all" data-i18n="mock.all">All</button>
+            <button class="mock-tab" data-filter="pin" data-i18n="mock.pin">📌 Pinned</button>
+            <button class="mock-tab" data-filter="code" data-i18n="mock.code">Code</button>
+            <button class="mock-tab" data-filter="color" data-i18n="mock.color">Color</button>
             <button class="mock-tab" data-filter="json">JSON</button>
           </div>
           <div class="mock-body">
@@ -128,10 +128,10 @@
                 <div class="mock-code" id="mockCode"></div>
               </div>
               <div class="mock-actions">
-                <span class="mock-btn primary">Paste ↵</span>
-                <span class="mock-btn">Plain Text</span>
-                <span class="mock-btn">✏️ Edit</span>
-                <span class="mock-btn">📌 Pin</span>
+                <span class="mock-btn primary" data-i18n="mock.paste">Paste ↵</span>
+                <span class="mock-btn" data-i18n="mock.plain">Plain Text</span>
+                <span class="mock-btn" data-i18n="mock.edit">✏️ Edit</span>
+                <span class="mock-btn" data-i18n="mock.btnpin">📌 Pin</span>
               </div>
             </div>
           </div>
@@ -201,22 +201,22 @@
           <table>
             <thead>
               <tr>
-                <th>Feature</th>
+                <th data-i18n="cmp.col1">Feature</th>
                 <th>Memo (v1.0.0)</th>
                 <th>Ditto</th>
               </tr>
             </thead>
             <tbody>
-              <tr><td>Executable Size</td><td>~1.5 MB (single .exe)</td><td>~14 MB installed</td></tr>
-              <tr><td>Idle Private RAM</td><td>~2.4 MB</td><td>~5–8 MB</td></tr>
-              <tr><td>Platforms</td><td>Windows, macOS, Linux</td><td>Windows only</td></tr>
-              <tr><td>UI Engine</td><td>Modern Two-Pane Direct2D / egui</td><td>Classic Win32 MFC List</td></tr>
-              <tr><td>Smart Hex Color &amp; JSON Previews</td><td>✅ Built-in</td><td>❌</td></tr>
-              <tr><td>Custom Key Recorder &amp; Folders</td><td>✅ Built-in</td><td>✅</td></tr>
-              <tr><td>Drag &amp; Drop (In &amp; Out)</td><td>✅ Text, Images &amp; Files</td><td>Limited</td></tr>
-              <tr><td>Resizable &amp; Single-Line Mini Mode</td><td>✅ Responsive + 1-Click Paste</td><td>Compact list only</td></tr>
-              <tr><td>Optional Speaker-Verified Voice Wake</td><td>✅ 100% Local (Win/Mac/Linux)</td><td>❌</td></tr>
-              <tr><td>Per-Monitor DPI &amp; Always-On-Top Pin</td><td>✅ Built-in</td><td>Partial</td></tr>
+              <tr><td data-i18n="cmp.r1">Executable Size</td><td data-i18n="cmp.r1m">~1.7 MB (single .exe)</td><td data-i18n="cmp.r1d">~14 MB installed</td></tr>
+              <tr><td data-i18n="cmp.r2">Idle Private RAM</td><td>~2.4 MB</td><td>~5–8 MB</td></tr>
+              <tr><td data-i18n="cmp.r3">Platforms</td><td>Windows, macOS, Linux</td><td data-i18n="cmp.r3d">Windows only</td></tr>
+              <tr><td data-i18n="cmp.r4">UI Engine</td><td data-i18n="cmp.r4m">Modern Two-Pane Direct2D / egui</td><td data-i18n="cmp.r4d">Classic Win32 MFC List</td></tr>
+              <tr><td data-i18n="cmp.r5">Smart Hex Color &amp; JSON Previews</td><td data-i18n="cmp.built">✅ Built-in</td><td>❌</td></tr>
+              <tr><td data-i18n="cmp.r6">Custom Key Recorder &amp; Folders</td><td data-i18n="cmp.built2">✅ Built-in</td><td>✅</td></tr>
+              <tr><td data-i18n="cmp.r7">Drag &amp; Drop (In &amp; Out)</td><td data-i18n="cmp.r7m">✅ Text, Images &amp; Files</td><td data-i18n="cmp.r7d">Limited</td></tr>
+              <tr><td data-i18n="cmp.r8">Resizable &amp; Single-Line Mini Mode</td><td data-i18n="cmp.r8m">✅ Responsive + 1-Click Paste</td><td data-i18n="cmp.r8d">Compact list only</td></tr>
+              <tr><td data-i18n="cmp.r9">Optional Speaker-Verified Voice Wake</td><td data-i18n="cmp.r9m">✅ 100% Local (Win/Mac/Linux)</td><td>❌</td></tr>
+              <tr><td data-i18n="cmp.r10">Per-Monitor DPI &amp; Always-On-Top Pin</td><td data-i18n="cmp.built3">✅ Built-in</td><td data-i18n="cmp.r10d">Partial</td></tr>
             </tbody>
           </table>
         </div>
@@ -360,12 +360,14 @@ npx memo-clipboard</pre>
       renderMockup();
 
       const tr = {
-        "nav.features": "Özellikler", "nav.compare": "vs Ditto", "nav.download": "İndir", "nav.shortcuts": "Kısayollar", "nav.cta": "İndir",
+        "nav.features": "Özellikler", "nav.compare": "vs Ditto", "nav.download": "İndir", "nav.shortcuts": "Kısayollar", "nav.privacy": "Gizlilik", "nav.terms": "Koşullar", "nav.cta": "İndir",
         "hero.badge": "v1.0.0 · Açık Kaynak · Saf Rust · Windows, macOS & Linux",
         "hero.title": "Pano geçmişin, <span>Rust hızıyla.</span>",
         "hero.lead": "Ditto'ya modern ve ultra-hafif bir alternatif. Sıfır CPU dinleme, FTS5 arama, boyutlandırılabilir tek satırlık mini mod, sürükle-bırak, isteğe bağlı kişisel sesle açma ve anında yapıştırma.",
         "hero.dl": "Son Sürümü İndir",
         "stat.bin": "Tek Dosya Boyutu", "stat.ram": "Boşta Özel Bellek", "stat.open": "Anında Açılış", "stat.cpu": "Boşta CPU Kullanımı",
+        "mock.search": "Ara... (Ctrl+V yapıştır, Ctrl+A seç, ↑↓ gezin)", "mock.all": "Tümü", "mock.pin": "📌 Sabit", "mock.code": "Kod", "mock.color": "Renk",
+        "mock.paste": "Yapıştır ↵", "mock.plain": "Düz Metin", "mock.edit": "✏️ Düzenle", "mock.btnpin": "📌 Sabit",
         "feat.title": "Hız ve günlük akış için tasarlandı",
         "feat.sub": "Ditto'nun sevilen gücü, modern arayüz ve Rust bellek güvenliğiyle yeniden inşa edildi.",
         "f1.t": "Özel Tuş Atamaları", "f1.d": "Ayarlar'daki Tuş Kaydedici ile istediğin global kısayolu (F1–F12 dahil) ve pencere içi tuşları ata.",
@@ -378,6 +380,15 @@ npx memo-clipboard</pre>
         "f8.t": "Sürükle-Bırak (İçe & Dışa)", "f8.d": "Dosyaları Memo'ya sürükleyip bırak ya da metin, görsel ve dosyaları doğrudan başka uygulamalara sürükle.",
         "f9.t": "İsteğe Bağlı Sesle Açma (\"Memo\")", "f9.d": "Windows, macOS ve Linux'ta %100 yerel, kişiye özel ses imzalı uyandırma. Varsayılan olarak kapalıdır.",
         "cmp.title": "Memo vs Ditto", "cmp.sub": "2000'ler arayüzü olmadan yerli performans.",
+        "cmp.col1": "Özellik", "cmp.r1": "Dosya Boyutu", "cmp.r1m": "~1.7 MB (tek .exe)", "cmp.r1d": "~14 MB kurulu",
+        "cmp.r2": "Boşta Özel Bellek", "cmp.r3": "Platformlar", "cmp.r3d": "Yalnızca Windows",
+        "cmp.r4": "Arayüz Motoru", "cmp.r4m": "Modern Çift Panelli Direct2D / egui", "cmp.r4d": "Klasik Win32 MFC Liste",
+        "cmp.r5": "Akıllı Hex Renk & JSON Önizleme", "cmp.r6": "Özel Tuş Kaydedici & Klasörler",
+        "cmp.built": "✅ Dahili", "cmp.built2": "✅ Dahili", "cmp.built3": "✅ Dahili",
+        "cmp.r7": "Sürükle-Bırak (İçe & Dışa)", "cmp.r7m": "✅ Metin, Görsel & Dosya", "cmp.r7d": "Kısıtlı",
+        "cmp.r8": "Boyutlandırılabilir & Tek Satır Mini Mod", "cmp.r8m": "✅ Responsive + Tek Tık Yapıştır", "cmp.r8d": "Yalnızca kompakt liste",
+        "cmp.r9": "Kişisel Sesle Açma (Opsiyonel)", "cmp.r9m": "✅ %100 Yerel (Win/Mac/Linux)",
+        "cmp.r10": "Çoklu Monitör DPI & Üstte Sabitleme", "cmp.r10d": "Kısmi",
         "dl.title": "Memo'yu Kur", "dl.sub": "Windows, macOS, Linux için indir veya npm CLI ile çalıştır.",
         "dl.inst": "Masaüstü kısayolu, Başlat Menüsü ve isteğe bağlı Windows başlangıcı içerir.",
         "dl.unix": "Saf Rust ile derlenmiş yerel .dmg (Apple Silicon & Intel), .deb ve .AppImage paketleri.",
@@ -394,13 +405,21 @@ npx memo-clipboard</pre>
       };
       const en = {};
       document.querySelectorAll("[data-i18n]").forEach(el => { en[el.dataset.i18n] = el.innerHTML; });
-      let lang = "en";
-      document.getElementById("langToggle").addEventListener("click", () => {
-        lang = lang === "en" ? "tr" : "en";
+      const langBtn = document.getElementById("langToggle");
+      function applyLang(nextLang) {
+        lang = nextLang;
+        document.documentElement.lang = lang;
+        localStorage.setItem("memo_lang", lang);
         const dict = lang === "tr" ? tr : en;
         document.querySelectorAll("[data-i18n]").forEach(el => {
           if (dict[el.dataset.i18n]) el.innerHTML = dict[el.dataset.i18n];
         });
+        langBtn.textContent = lang === "tr" ? "TR ✓ / EN" : "TR / EN ✓";
+      }
+      let lang = localStorage.getItem("memo_lang") || (navigator.language && navigator.language.toLowerCase().startsWith("tr") ? "tr" : "en");
+      applyLang(lang);
+      langBtn.addEventListener("click", () => {
+        applyLang(lang === "en" ? "tr" : "en");
       });
 
       // Automatically resolve download URLs from the latest published GitHub Release (prevents 404s between releases)
