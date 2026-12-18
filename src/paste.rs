@@ -92,9 +92,11 @@ fn key_input(vk: VIRTUAL_KEY, key_up: bool) -> INPUT {
     }
 }
 
-pub fn hide_and_paste(memo_hwnd: HWND, target_hwnd: Option<HWND>) {
+pub fn hide_and_paste(memo_hwnd: HWND, target_hwnd: Option<HWND>, keep_open: bool) {
     unsafe {
-        let _ = ShowWindow(memo_hwnd, SW_HIDE);
+        if !keep_open {
+            let _ = ShowWindow(memo_hwnd, SW_HIDE);
+        }
 
         if let Some(target) = target_hwnd {
             if IsWindow(target).as_bool() {

@@ -236,6 +236,7 @@ pub struct Settings {
     pub last_y: Option<i32>,
     pub autostart: bool,
     pub paused: bool,
+    pub pin_window: bool,
     pub blacklisted_apps: Vec<String>,
     pub keybindings: KeyBindings,
 }
@@ -254,6 +255,7 @@ impl Default for Settings {
             last_y: None,
             autostart: false,
             paused: false,
+            pin_window: false,
             blacklisted_apps: vec![
                 "keepass.exe".into(),
                 "keepassxc.exe".into(),

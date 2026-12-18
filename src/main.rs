@@ -316,6 +316,7 @@ unsafe extern "system" fn wnd_proc(
                                 .map(|t| t.elapsed() > std::time::Duration::from_millis(200))
                                 .unwrap_or(true);
                             if app.visible
+                                && !app.settings.pin_window
                                 && app.recording_key.is_none()
                                 && !app.context_menu_open
                                 && grace_over
@@ -329,6 +330,17 @@ unsafe extern "system" fn wnd_proc(
                 });
                 if should_hide {
                     let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+            } else if lparam.0 != 0 {
+                let other = HWND(lparam.0 as *mut _);
+                if other != hwnd {
+                    APP.with(|cell| {
+                        if let Ok(mut guard) = cell.try_borrow_mut() {
+                            if let Some(ref mut app) = *guard {
+                                app.prev_foreground = Some(other);
+                            }
+                        }
+                    });
                 }
             }
             LRESULT(0)

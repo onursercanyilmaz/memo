@@ -86,6 +86,9 @@ enum UiAction {
     CloseSettings,
     ToggleTheme,
     StartCreateFolder,
+    SaveFolder,
+    CancelFolder,
+    TogglePinWindow,
     StartRecordKey(RecordTarget),
     CycleQuickMod,
     CycleWindowPos,
@@ -666,8 +669,14 @@ impl AppState {
         };
         if write_clip_to_clipboard(self.hwnd, &item, plain_only) {
             let _ = self.db.touch_clip(item.id);
-            self.prepare_hide();
-            hide_and_paste(self.hwnd, self.prev_foreground);
+            let keep_open = self.settings.pin_window;
+            if !keep_open {
+                self.prepare_hide();
+            } else {
+                self.reload_data();
+                self.invalidate();
+            }
+            hide_and_paste(self.hwnd, self.prev_foreground, keep_open);
         }
     }
 
@@ -686,8 +695,11 @@ impl AppState {
             }
             let merged = parts.join("\n");
             if write_merged_text_to_clipboard(self.hwnd, &merged) {
-                self.prepare_hide();
-                hide_and_paste(self.hwnd, self.prev_foreground);
+                let keep_open = self.settings.pin_window;
+                if !keep_open {
+                    self.prepare_hide();
+                }
+                hide_and_paste(self.hwnd, self.prev_foreground, keep_open);
             }
         } else {
             self.paste_index(self.selected_idx, plain_only);
@@ -961,6 +973,33 @@ impl AppState {
                     self.new_folder_name.clear();
                     self.invalidate();
                 }
+                UiAction::SaveFolder => {
+                    let name = self.new_folder_name.trim().to_string();
+                    if !name.is_empty() {
+                        if let Ok(fid) = self.db.create_folder(&name, "#4F8CFF") {
+                            self.active_tab = FilterTab::Folder(fid);
+                        }
+                        self.reload_data();
+                    }
+                    self.creating_folder = false;
+                    self.new_folder_name.clear();
+                    self.invalidate();
+                }
+                UiAction::CancelFolder => {
+                    self.creating_folder = false;
+                    self.new_folder_name.clear();
+                    self.invalidate();
+                }
+                UiAction::TogglePinWindow => {
+                    self.settings.pin_window = !self.settings.pin_window;
+                    let _ = self.settings.save();
+                    self.status_message = Some(if self.settings.pin_window {
+                        "Pencere sabitlendi (üzerinde kalır).".into()
+                    } else {
+                        "Pencere sabitlemesi kapatıldı.".into()
+                    });
+                    self.invalidate();
+                }
                 UiAction::StartRecordKey(target) => {
                     self.recording_key = Some(target);
                     self.invalidate();
@@ -1120,10 +1159,13 @@ impl AppState {
                 0x0D => {
                     let name = self.new_folder_name.trim().to_string();
                     if !name.is_empty() {
-                        let _ = self.db.create_folder(&name, "#4F8CFF");
+                        if let Ok(fid) = self.db.create_folder(&name, "#4F8CFF") {
+                            self.active_tab = FilterTab::Folder(fid);
+                        }
                         self.reload_data();
                     }
                     self.creating_folder = false;
+                    self.new_folder_name.clear();
                     self.invalidate();
                     return true;
                 }
@@ -1452,7 +1494,7 @@ impl AppState {
             let search_rect = D2D_RECT_F {
                 left: 16.0,
                 top: 14.0,
-                right: w - 104.0,
+                right: w - 146.0,
                 bottom: 50.0,
             };
             rt.FillRoundedRectangle(
@@ -1469,13 +1511,13 @@ impl AppState {
                     radiusX: 8.0,
                     radiusY: 8.0,
                 },
-                &b_border,
-                1.0,
+                if self.creating_folder { &b_accent } else { &b_border },
+                if self.creating_folder { 1.8 } else { 1.0 },
                 None,
             );
 
             let search_label = if self.creating_folder {
-                format!("Yeni Klasör Adı: {}_  (Enter: Kaydet, Esc: İptal)", self.new_folder_name)
+                format!("📁 Yeni Klasör Adı: {}|", self.new_folder_name)
             } else if self.search_query.is_empty() {
                 "Ara... (Ctrl+V yapıştır, Ctrl+A seç, ↑↓ gezin)".to_string()
             } else if self.search_select_all {
@@ -1493,7 +1535,7 @@ impl AppState {
                 }
                 out
             };
-            if self.search_select_all && !self.search_query.is_empty() {
+            if self.search_select_all && !self.search_query.is_empty() && !self.creating_folder {
                 rt.FillRoundedRectangle(
                     &D2D1_ROUNDED_RECT {
                         rect: D2D_RECT_F {
@@ -1513,6 +1555,11 @@ impl AppState {
             } else {
                 &b_text
             };
+            let text_right = if self.creating_folder {
+                search_rect.right - 142.0
+            } else {
+                search_rect.right - 36.0
+            };
             let sw_text = to_wide(&search_label);
             rt.DrawText(
                 &sw_text,
@@ -1520,7 +1567,7 @@ impl AppState {
                 &D2D_RECT_F {
                     left: search_rect.left + 14.0,
                     top: search_rect.top + 8.0,
-                    right: search_rect.right - 36.0,
+                    right: text_right,
                     bottom: search_rect.bottom - 4.0,
                 },
                 search_brush,
@@ -1528,7 +1575,47 @@ impl AppState {
                 Default::default(),
             );
 
-            if !self.search_query.is_empty() && !self.creating_folder {
+            if self.creating_folder {
+                let save_r = D2D_RECT_F {
+                    left: search_rect.right - 136.0,
+                    top: search_rect.top + 5.0,
+                    right: search_rect.right - 68.0,
+                    bottom: search_rect.bottom - 5.0,
+                };
+                Self::draw_pill(
+                    &rt,
+                    &self.fmt_center,
+                    save_r,
+                    "Kaydet ↵",
+                    &b_accent,
+                    &b_accent,
+                    &b_text,
+                );
+                hits.push(HitRect {
+                    rect: save_r,
+                    action: UiAction::SaveFolder,
+                });
+
+                let cancel_r = D2D_RECT_F {
+                    left: search_rect.right - 62.0,
+                    top: search_rect.top + 5.0,
+                    right: search_rect.right - 6.0,
+                    bottom: search_rect.bottom - 5.0,
+                };
+                Self::draw_pill(
+                    &rt,
+                    &self.fmt_center,
+                    cancel_r,
+                    "İptal",
+                    &b_hover,
+                    &b_border,
+                    &b_muted,
+                );
+                hits.push(HitRect {
+                    rect: cancel_r,
+                    action: UiAction::CancelFolder,
+                });
+            } else if !self.search_query.is_empty() {
                 let clr_rect = D2D_RECT_F {
                     left: search_rect.right - 30.0,
                     top: search_rect.top + 6.0,
@@ -1548,6 +1635,39 @@ impl AppState {
                     action: UiAction::ClearSearch,
                 });
             }
+
+            // Pin Window (Always on Top) button
+            let pin_win_rect = D2D_RECT_F {
+                left: w - 136.0,
+                top: 14.0,
+                right: w - 100.0,
+                bottom: 50.0,
+            };
+            Self::draw_pill(
+                &rt,
+                &self.fmt_center,
+                pin_win_rect,
+                "📌",
+                if self.settings.pin_window {
+                    &b_accent_soft
+                } else {
+                    &b_surface
+                },
+                if self.settings.pin_window {
+                    &b_accent
+                } else {
+                    &b_border
+                },
+                if self.settings.pin_window {
+                    &b_accent
+                } else {
+                    &b_muted
+                },
+            );
+            hits.push(HitRect {
+                rect: pin_win_rect,
+                action: UiAction::TogglePinWindow,
+            });
 
             // Theme button
             let theme_rect = D2D_RECT_F {
@@ -1631,10 +1751,10 @@ impl AppState {
                 tx += tw + 6.0;
             }
 
-            // Folder pills
+            // Folder pills (reserve 82px on right for + Klasör)
             for folder in &self.folders {
                 let fw = (folder.name.chars().count() as f32 * 7.5 + 24.0).clamp(56.0, 120.0);
-                if tx + fw + 76.0 > w {
+                if tx + fw + 84.0 > w - 16.0 {
                     break;
                 }
                 let r = D2D_RECT_F {
@@ -1661,28 +1781,39 @@ impl AppState {
                 tx += fw + 6.0;
             }
 
-            // + Klasör button
-            if tx + 76.0 <= w - 16.0 {
-                let add_r = D2D_RECT_F {
-                    left: tx,
-                    top: ty,
-                    right: tx + 74.0,
-                    bottom: ty + th,
-                };
-                Self::draw_pill(
-                    &rt,
-                    &self.fmt_center,
-                    add_r,
-                    "+ Klasör",
-                    &b_surface,
-                    &b_border,
-                    &b_muted,
-                );
-                hits.push(HitRect {
-                    rect: add_r,
-                    action: UiAction::StartCreateFolder,
-                });
-            }
+            // + Klasör button (always visible)
+            let add_x = tx.min(w - 90.0);
+            let add_r = D2D_RECT_F {
+                left: add_x,
+                top: ty,
+                right: add_x + 74.0,
+                bottom: ty + th,
+            };
+            Self::draw_pill(
+                &rt,
+                &self.fmt_center,
+                add_r,
+                "+ Klasör",
+                if self.creating_folder {
+                    &b_accent_soft
+                } else {
+                    &b_surface
+                },
+                if self.creating_folder {
+                    &b_accent
+                } else {
+                    &b_border
+                },
+                if self.creating_folder {
+                    &b_accent
+                } else {
+                    &b_muted
+                },
+            );
+            hits.push(HitRect {
+                rect: add_r,
+                action: UiAction::StartCreateFolder,
+            });
 
             // --- TWO-PANE BODY ---
             let body_top = 96.0f32;
