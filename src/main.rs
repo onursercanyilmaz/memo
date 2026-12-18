@@ -45,14 +45,17 @@ mod win_app {
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, LoadCursorW,
-        LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW,
-        SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, HTCAPTION,
-        HWND_TOPMOST, IDC_ARROW, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
-        WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE,
-        WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK,
-        WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP,
-        WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW,
+        GetWindowRect, LoadCursorW, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassExW,
+        SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS,
+        HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP,
+        HTTOPLEFT, HTTOPRIGHT, HWND_TOPMOST, IDC_ARROW, MINMAXINFO, MSG, SWP_NOACTIVATE,
+        SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR,
+        WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+        WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+        WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT,
+        WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW, WS_EX_APPWINDOW,
+        WS_EX_TOPMOST, WS_POPUP,
     };
 
     const WM_HIDE_WINDOW: u32 = WM_APP + 2;
@@ -368,6 +371,52 @@ unsafe extern "system" fn wnd_proc(
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
             let _ = InvalidateRect(hwnd, None, false);
+            LRESULT(0)
+        }
+        WM_GETMINMAXINFO => {
+            let mmi = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
+            let dpi = unsafe { GetDpiForWindow(hwnd).max(96) as f32 };
+            let scale = dpi / 96.0;
+            mmi.ptMinTrackSize.x = (280.0 * scale).round() as i32;
+            mmi.ptMinTrackSize.y = (220.0 * scale).round() as i32;
+            LRESULT(0)
+        }
+        WM_NCHITTEST => {
+            let mut rc = windows::Win32::Foundation::RECT::default();
+            if unsafe { GetWindowRect(hwnd, &mut rc) }.is_ok() {
+                let px = (lparam.0 & 0xFFFF) as i16 as i32;
+                let py = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+                let dpi = unsafe { GetDpiForWindow(hwnd).max(96) as f32 };
+                let border = (6.0 * (dpi / 96.0)).round() as i32;
+                let left = px < rc.left + border;
+                let right = px >= rc.right - border;
+                let top = py < rc.top + border;
+                let bottom = py >= rc.bottom - border;
+                let hit = match (left, right, top, bottom) {
+                    (true, _, true, _) => HTTOPLEFT,
+                    (_, true, true, _) => HTTOPRIGHT,
+                    (true, _, _, true) => HTBOTTOMLEFT,
+                    (_, true, _, true) => HTBOTTOMRIGHT,
+                    (true, _, _, _) => HTLEFT,
+                    (_, true, _, _) => HTRIGHT,
+                    (_, _, true, _) => HTTOP,
+                    (_, _, _, true) => HTBOTTOM,
+                    _ => HTCLIENT,
+                };
+                if hit != HTCLIENT {
+                    return LRESULT(hit as isize);
+                }
+            }
+            LRESULT(HTCLIENT as isize)
+        }
+        WM_EXITSIZEMOVE => {
+            APP.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(ref mut app) = *guard {
+                        app.save_window_bounds();
+                    }
+                }
+            });
             LRESULT(0)
         }
         WM_SIZE => {

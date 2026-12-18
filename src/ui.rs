@@ -44,8 +44,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetClientRect, GetCursorPos, GetSystemMetrics,
-    SetForegroundWindow, TrackPopupMenu, MF_POPUP, MF_SEPARATOR, MF_STRING, SM_CXSCREEN,
-    SM_CYSCREEN, SW_SHOWNORMAL, TPM_LEFTALIGN, TPM_RIGHTBUTTON, TPM_TOPALIGN,
+    GetWindowRect, SetForegroundWindow, SetWindowPos, TrackPopupMenu, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNORMAL,
+    TPM_LEFTALIGN, TPM_RIGHTBUTTON, TPM_TOPALIGN,
 };
 
 pub const WIN_WIDTH: i32 = 860;
@@ -105,6 +106,7 @@ enum UiAction {
     ImportBackup,
     ClearSearch,
     DeleteFolder(i64),
+    ToggleCompactMode,
 }
 
 struct ThemePalette {
@@ -265,6 +267,8 @@ pub struct AppState {
     bitmap_cache: Vec<(String, ID2D1Bitmap)>,
     hit_rects: Vec<HitRect>,
     hover_idx: Option<usize>,
+    logical_w: f32,
+    logical_h: f32,
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -402,6 +406,8 @@ impl AppState {
         let fmt_center = create_text_format(&dwrite_factory, "Segoe UI", 12.0, true, true, false);
         let _ = DWRITE_FONT_WEIGHT_BOLD;
 
+        let init_w = settings.window_width.clamp(280, 1600) as f32;
+        let init_h = settings.window_height.clamp(220, 1200) as f32;
         let mut state = Self {
             hwnd,
             db,
@@ -440,6 +446,8 @@ impl AppState {
             bitmap_cache: Vec::new(),
             hit_rects: Vec::new(),
             hover_idx: None,
+            logical_w: init_w,
+            logical_h: init_h,
         };
         state.apply_dwm_style();
         state.reload_data();
@@ -528,8 +536,12 @@ impl AppState {
 
             let dpi = GetDpiForWindow(self.hwnd).max(96) as f32;
             let scale = dpi / 96.0;
-            let phys_w = (WIN_WIDTH as f32 * scale).round() as i32;
-            let phys_h = (WIN_HEIGHT as f32 * scale).round() as i32;
+            let lw = self.settings.window_width.clamp(280, 1600);
+            let lh = self.settings.window_height.clamp(220, 1200);
+            self.logical_w = lw as f32;
+            self.logical_h = lh as f32;
+            let phys_w = (lw as f32 * scale).round() as i32;
+            let phys_h = (lh as f32 * scale).round() as i32;
 
             let (x, y) = match self.settings.window_pos {
                 WindowPositionMode::Center => (
@@ -579,6 +591,92 @@ impl AppState {
         }
     }
 
+    pub fn is_compact(&self) -> bool {
+        self.logical_w < 580.0
+    }
+
+    pub fn current_visible_rows(&self) -> usize {
+        let body_top = 96.0f32;
+        let body_bottom = (self.logical_h - 36.0f32).max(body_top + 40.0);
+        let step = if self.is_compact() {
+            36.0f32
+        } else if self.logical_h < 400.0 {
+            51.0f32
+        } else {
+            68.0f32
+        };
+        ((body_bottom - body_top) / step).floor().max(1.0) as usize
+    }
+
+    pub fn save_window_bounds(&mut self) {
+        unsafe {
+            let mut rc = RECT::default();
+            if GetWindowRect(self.hwnd, &mut rc).is_ok() {
+                let dpi = GetDpiForWindow(self.hwnd).max(96) as f32;
+                let scale = dpi / 96.0;
+                let lw = ((rc.right - rc.left) as f32 / scale).round() as i32;
+                let lh = ((rc.bottom - rc.top) as f32 / scale).round() as i32;
+                self.logical_w = lw.clamp(280, 1600) as f32;
+                self.logical_h = lh.clamp(220, 1200) as f32;
+                self.settings.window_width = lw.clamp(280, 1600);
+                self.settings.window_height = lh.clamp(220, 1200);
+                self.settings.last_x = Some(rc.left);
+                self.settings.last_y = Some(rc.top);
+                let _ = self.settings.save();
+            }
+        }
+    }
+
+    pub fn toggle_compact_mode(&mut self) {
+        let (target_w, target_h) = if self.is_compact() || self.logical_h < 380.0 {
+            (WIN_WIDTH, WIN_HEIGHT)
+        } else {
+            (380, 420)
+        };
+        self.settings.window_width = target_w;
+        self.settings.window_height = target_h;
+        self.logical_w = target_w as f32;
+        self.logical_h = target_h as f32;
+        let _ = self.settings.save();
+
+        unsafe {
+            let mut rc = RECT::default();
+            let _ = GetWindowRect(self.hwnd, &mut rc);
+            let dpi = GetDpiForWindow(self.hwnd).max(96) as f32;
+            let scale = dpi / 96.0;
+            let phys_w = (target_w as f32 * scale).round() as i32;
+            let phys_h = (target_h as f32 * scale).round() as i32;
+
+            let pt = POINT {
+                x: rc.left + 20,
+                y: rc.top + 20,
+            };
+            let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let (wx, wy, ww, wh) = if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+                let r = mi.rcWork;
+                (r.left, r.top, r.right - r.left, r.bottom - r.top)
+            } else {
+                (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN))
+            };
+            let nx = rc.left.clamp(wx, (wx + ww - phys_w).max(wx));
+            let ny = rc.top.clamp(wy, (wy + wh - phys_h).max(wy));
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                nx,
+                ny,
+                phys_w,
+                phys_h,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        self.invalidate();
+    }
+
     pub fn resize(&mut self, w: u32, h: u32) {
         if let Some(ref rt) = self.render_target {
             unsafe {
@@ -586,8 +684,12 @@ impl AppState {
                     width: w.max(1),
                     height: h.max(1),
                 });
+                let sz = rt.GetSize();
+                self.logical_w = sz.width;
+                self.logical_h = sz.height;
             }
         }
+        self.invalidate();
     }
 
     pub fn on_dpi_changed(&mut self, new_dpi: f32) {
@@ -981,7 +1083,7 @@ impl AppState {
                         self.selected_idx = idx;
                         self.selected_indices = vec![idx];
                     }
-                    if double_click && !ctrl && !shift {
+                    if (double_click || self.is_compact()) && !ctrl && !shift {
                         self.paste_index(idx, false);
                     } else {
                         self.invalidate();
@@ -1049,6 +1151,9 @@ impl AppState {
                         "Pencere sabitlemesi kapatıldı.".into()
                     });
                     self.invalidate();
+                }
+                UiAction::ToggleCompactMode => {
+                    self.toggle_compact_mode();
                 }
                 UiAction::StartRecordKey(target) => {
                     self.recording_key = Some(target);
@@ -1507,7 +1612,7 @@ impl AppState {
                 if self.selected_idx + 1 < self.items.len() {
                     self.selected_idx += 1;
                     self.selected_indices = vec![self.selected_idx];
-                    let visible_rows = 6usize;
+                    let visible_rows = self.current_visible_rows();
                     if self.selected_idx >= self.scroll_offset + visible_rows {
                         self.scroll_offset = self.selected_idx + 1 - visible_rows;
                     }
@@ -1628,6 +1733,10 @@ impl AppState {
             let rt_size = rt.GetSize();
             let w = rt_size.width;
             let h = rt_size.height;
+            self.logical_w = w;
+            self.logical_h = h;
+            let compact = w < 580.0;
+            let show_all_top_btns = w >= 430.0;
 
             rt.BeginDraw();
             rt.Clear(Some(&pal.bg));
@@ -1650,10 +1759,11 @@ impl AppState {
             );
 
             // --- TOP SEARCH BAR ---
+            let search_right_margin = if show_all_top_btns { 184.0 } else { 100.0 };
             let search_rect = D2D_RECT_F {
                 left: 16.0,
                 top: 14.0,
-                right: w - 146.0,
+                right: (w - search_right_margin).max(120.0),
                 bottom: 50.0,
             };
             rt.FillRoundedRectangle(
@@ -1678,7 +1788,11 @@ impl AppState {
             let search_label = if self.creating_folder {
                 format!("📁 Yeni Klasör Adı: {}|", self.new_folder_name)
             } else if self.search_query.is_empty() {
-                "Ara... (Ctrl+V yapıştır, Ctrl+A seç, ↑↓ gezin)".to_string()
+                if w < 520.0 {
+                    "Ara... (tıkla = yapıştır)".to_string()
+                } else {
+                    "Ara... (Ctrl+V yapıştır, Ctrl+A seç, ↑↓ gezin)".to_string()
+                }
             } else if self.search_select_all {
                 format!("[{}]", self.search_query)
             } else {
@@ -1795,11 +1909,34 @@ impl AppState {
                 });
             }
 
-            // Pin Window (Always on Top) button
-            let pin_win_rect = D2D_RECT_F {
-                left: w - 136.0,
+            // Compact / Expand toggle button
+            let compact_btn_left = if show_all_top_btns { w - 178.0 } else { w - 94.0 };
+            let compact_rect = D2D_RECT_F {
+                left: compact_btn_left,
                 top: 14.0,
-                right: w - 100.0,
+                right: compact_btn_left + 36.0,
+                bottom: 50.0,
+            };
+            Self::draw_pill(
+                &rt,
+                &self.fmt_center,
+                compact_rect,
+                if compact || h < 380.0 { "⊞" } else { "⊟" },
+                if compact { &b_accent_soft } else { &b_surface },
+                if compact { &b_accent } else { &b_border },
+                if compact { &b_accent } else { &b_text },
+            );
+            hits.push(HitRect {
+                rect: compact_rect,
+                action: UiAction::ToggleCompactMode,
+            });
+
+            // Pin Window (Always on Top) button
+            let pin_btn_left = if show_all_top_btns { w - 136.0 } else { w - 52.0 };
+            let pin_win_rect = D2D_RECT_F {
+                left: pin_btn_left,
+                top: 14.0,
+                right: pin_btn_left + 36.0,
                 bottom: 50.0,
             };
             Self::draw_pill(
@@ -1828,65 +1965,83 @@ impl AppState {
                 action: UiAction::TogglePinWindow,
             });
 
-            // Theme button
-            let theme_rect = D2D_RECT_F {
-                left: w - 94.0,
-                top: 14.0,
-                right: w - 58.0,
-                bottom: 50.0,
-            };
-            Self::draw_pill(
-                &rt,
-                &self.fmt_center,
-                theme_rect,
-                if self.settings.theme.is_dark() {
-                    "☀"
-                } else {
-                    "🌙"
-                },
-                &b_surface,
-                &b_border,
-                &b_text,
-            );
-            hits.push(HitRect {
-                rect: theme_rect,
-                action: UiAction::ToggleTheme,
-            });
+            if show_all_top_btns {
+                // Theme button
+                let theme_rect = D2D_RECT_F {
+                    left: w - 94.0,
+                    top: 14.0,
+                    right: w - 58.0,
+                    bottom: 50.0,
+                };
+                Self::draw_pill(
+                    &rt,
+                    &self.fmt_center,
+                    theme_rect,
+                    if self.settings.theme.is_dark() {
+                        "☀"
+                    } else {
+                        "🌙"
+                    },
+                    &b_surface,
+                    &b_border,
+                    &b_text,
+                );
+                hits.push(HitRect {
+                    rect: theme_rect,
+                    action: UiAction::ToggleTheme,
+                });
 
-            // Settings button
-            let gear_rect = D2D_RECT_F {
-                left: w - 52.0,
-                top: 14.0,
-                right: w - 16.0,
-                bottom: 50.0,
-            };
-            Self::draw_pill(
-                &rt,
-                &self.fmt_center,
-                gear_rect,
-                "⚙",
-                &b_surface,
-                &b_border,
-                &b_text,
-            );
-            hits.push(HitRect {
-                rect: gear_rect,
-                action: UiAction::OpenSettings,
-            });
+                // Settings button
+                let gear_rect = D2D_RECT_F {
+                    left: w - 52.0,
+                    top: 14.0,
+                    right: w - 16.0,
+                    bottom: 50.0,
+                };
+                Self::draw_pill(
+                    &rt,
+                    &self.fmt_center,
+                    gear_rect,
+                    "⚙",
+                    &b_surface,
+                    &b_border,
+                    &b_text,
+                );
+                hits.push(HitRect {
+                    rect: gear_rect,
+                    action: UiAction::OpenSettings,
+                });
+            }
 
             // --- FILTER TABS + FOLDERS ---
             let mut tx = 16.0f32;
             let ty = 60.0f32;
             let th = 26.0f32;
-            let base_tabs = [
-                ("Tümü", FilterTab::All, 56.0),
-                ("📌 Sabit", FilterTab::Pinned, 74.0),
-                ("Metin", FilterTab::Text, 58.0),
-                ("Görsel", FilterTab::Image, 62.0),
-                ("Link", FilterTab::Link, 52.0),
-                ("Dosya", FilterTab::Files, 58.0),
-            ];
+            let add_btn_w = if w < 420.0 { 30.0 } else { 74.0 };
+            let tabs_max_x = w - 16.0 - add_btn_w - 6.0;
+            let base_tabs: [(&str, FilterTab, f32); 6] = if compact {
+                [
+                    ("Tümü", FilterTab::All, 46.0),
+                    ("📌", FilterTab::Pinned, 32.0),
+                    ("Metin", FilterTab::Text, 46.0),
+                    ("Görsel", FilterTab::Image, 50.0),
+                    ("Link", FilterTab::Link, 42.0),
+                    ("Dosya", FilterTab::Files, 48.0),
+                ]
+            } else {
+                [
+                    ("Tümü", FilterTab::All, 56.0),
+                    ("📌 Sabit", FilterTab::Pinned, 74.0),
+                    ("Metin", FilterTab::Text, 58.0),
+                    ("Görsel", FilterTab::Image, 62.0),
+                    ("Link", FilterTab::Link, 52.0),
+                    ("Dosya", FilterTab::Files, 58.0),
+                ]
+            };
             for (label, tab, tw) in base_tabs {
+                if tx + tw > tabs_max_x {
+                    break;
+                }
                 let r = D2D_RECT_F {
                     left: tx,
                     top: ty,
@@ -1907,15 +2062,15 @@ impl AppState {
                     rect: r,
                     action: UiAction::SelectTab(tab),
                 });
-                tx += tw + 6.0;
+                tx += tw + (if compact { 4.0 } else { 6.0 });
             }
 
-            // Folder pills (reserve 82px on right for + Klasör)
+            // Folder pills (reserve space on right for + Klasör)
             for folder in &self.folders {
                 let active = self.active_tab == FilterTab::Folder(folder.id);
                 let extra = if active { 38.0 } else { 24.0 };
-                let fw = (folder.name.chars().count() as f32 * 7.5 + extra).clamp(60.0, 134.0);
-                if tx + fw + 84.0 > w - 16.0 {
+                let fw = (folder.name.chars().count() as f32 * 7.5 + extra).clamp(52.0, 134.0);
+                if tx + fw > tabs_max_x {
                     break;
                 }
                 let r = D2D_RECT_F {
@@ -1953,22 +2108,22 @@ impl AppState {
                     rect: r,
                     action: UiAction::SelectTab(FilterTab::Folder(folder.id)),
                 });
-                tx += fw + 6.0;
+                tx += fw + (if compact { 4.0 } else { 6.0 });
             }
 
             // + Klasör button (always visible)
-            let add_x = tx.min(w - 90.0);
+            let add_x = tx.min(w - 16.0 - add_btn_w);
             let add_r = D2D_RECT_F {
                 left: add_x,
                 top: ty,
-                right: add_x + 74.0,
+                right: add_x + add_btn_w,
                 bottom: ty + th,
             };
             Self::draw_pill(
                 &rt,
                 &self.fmt_center,
                 add_r,
-                "+ Klasör",
+                if add_btn_w < 50.0 { "+" } else { "+ Klasör" },
                 if self.creating_folder {
                     &b_accent_soft
                 } else {
@@ -1990,15 +2145,24 @@ impl AppState {
                 action: UiAction::StartCreateFolder,
             });
 
-            // --- TWO-PANE BODY ---
+            // --- BODY (COMPACT SINGLE-LINE OR TWO-PANE) ---
             let body_top = 96.0f32;
-            let body_bottom = h - 36.0f32;
-            let split_x = (w * 0.47).round();
+            let body_bottom = (h - 36.0f32).max(body_top + 40.0);
+            let split_x = if compact {
+                w - 2.0
+            } else {
+                (w * 0.47).clamp(240.0, 440.0)
+            };
 
-            // Left list
-            let row_h = 62.0f32;
-            let row_gap = 6.0f32;
-            let visible_rows = ((body_bottom - body_top) / (row_h + row_gap)).floor() as usize;
+            let (row_h, row_gap) = if compact {
+                (32.0f32, 4.0f32)
+            } else if h < 400.0 {
+                (46.0f32, 5.0f32)
+            } else {
+                (62.0f32, 6.0f32)
+            };
+            let visible_rows = ((body_bottom - body_top) / (row_h + row_gap)).floor().max(1.0) as usize;
+            let list_right = if compact { w - 18.0 } else { split_x - 14.0 };
 
             if self.items.is_empty() {
                 rt.DrawText(
@@ -2007,7 +2171,7 @@ impl AppState {
                     &D2D_RECT_F {
                         left: 16.0,
                         top: body_top + 40.0,
-                        right: split_x - 12.0,
+                        right: list_right,
                         bottom: body_top + 100.0,
                     },
                     &b_muted,
@@ -2024,7 +2188,7 @@ impl AppState {
                     let card_rect = D2D_RECT_F {
                         left: 16.0,
                         top: ry,
-                        right: split_x - 14.0,
+                        right: list_right,
                         bottom: ry + row_h,
                     };
                     let is_sel =
@@ -2042,16 +2206,16 @@ impl AppState {
                     rt.FillRoundedRectangle(
                         &D2D1_ROUNDED_RECT {
                             rect: card_rect,
-                            radiusX: 8.0,
-                            radiusY: 8.0,
+                            radiusX: if compact { 6.0 } else { 8.0 },
+                            radiusY: if compact { 6.0 } else { 8.0 },
                         },
                         card_bg,
                     );
                     rt.DrawRoundedRectangle(
                         &D2D1_ROUNDED_RECT {
                             rect: card_rect,
-                            radiusX: 8.0,
-                            radiusY: 8.0,
+                            radiusX: if compact { 6.0 } else { 8.0 },
+                            radiusY: if compact { 6.0 } else { 8.0 },
                         },
                         card_border,
                         if is_sel { 1.4 } else { 1.0 },
@@ -2059,11 +2223,20 @@ impl AppState {
                     );
 
                     // Badge (or color swatch if hex color)
-                    let badge_r = D2D_RECT_F {
-                        left: card_rect.left + 10.0,
-                        top: card_rect.top + 10.0,
-                        right: card_rect.left + 52.0,
-                        bottom: card_rect.top + 28.0,
+                    let badge_r = if compact {
+                        D2D_RECT_F {
+                            left: card_rect.left + 8.0,
+                            top: card_rect.top + 7.0,
+                            right: card_rect.left + 44.0,
+                            bottom: card_rect.bottom - 7.0,
+                        }
+                    } else {
+                        D2D_RECT_F {
+                            left: card_rect.left + 10.0,
+                            top: card_rect.top + 10.0,
+                            right: card_rect.left + 52.0,
+                            bottom: card_rect.top + 28.0,
+                        }
                     };
                     if let Some((cr, cg, cb)) = parse_hex_color(&item.content_text) {
                         let b_swatch = rt.CreateSolidColorBrush(&rgba(cr, cg, cb, 1.0), None).unwrap();
@@ -2099,19 +2272,41 @@ impl AppState {
 
                     // Preview text line
                     let title_x = badge_r.right + 8.0;
-                    rt.DrawText(
-                        &to_wide(&item.preview_line),
-                        &self.fmt_ui_bold,
-                        &D2D_RECT_F {
-                            left: title_x,
-                            top: card_rect.top + 9.0,
-                            right: card_rect.right - 34.0,
-                            bottom: card_rect.top + 30.0,
-                        },
-                        &b_text,
-                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                        Default::default(),
-                    );
+                    if compact {
+                        let right_pad = if idx < 9 { 34.0 } else { 10.0 };
+                        let line_txt = if item.pinned {
+                            format!("📌 {}", item.preview_line)
+                        } else {
+                            item.preview_line.clone()
+                        };
+                        rt.DrawText(
+                            &to_wide(&line_txt),
+                            &self.fmt_ui,
+                            &D2D_RECT_F {
+                                left: title_x,
+                                top: card_rect.top + 6.0,
+                                right: card_rect.right - right_pad,
+                                bottom: card_rect.bottom - 4.0,
+                            },
+                            &b_text,
+                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                            Default::default(),
+                        );
+                    } else {
+                        rt.DrawText(
+                            &to_wide(&item.preview_line),
+                            &self.fmt_ui_bold,
+                            &D2D_RECT_F {
+                                left: title_x,
+                                top: card_rect.top + 9.0,
+                                right: card_rect.right - 34.0,
+                                bottom: card_rect.top + 30.0,
+                            },
+                            &b_text,
+                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                            Default::default(),
+                        );
+                    }
 
                     // Quick slot [1..9]
                     if idx < 9 {
@@ -2121,9 +2316,9 @@ impl AppState {
                             &self.fmt_small,
                             &D2D_RECT_F {
                                 left: card_rect.right - 30.0,
-                                top: card_rect.top + 10.0,
+                                top: if compact { card_rect.top + 8.0 } else { card_rect.top + 10.0 },
                                 right: card_rect.right - 8.0,
-                                bottom: card_rect.top + 28.0,
+                                bottom: if compact { card_rect.bottom - 6.0 } else { card_rect.top + 28.0 },
                             },
                             &b_muted,
                             D2D1_DRAW_TEXT_OPTIONS_CLIP,
@@ -2131,36 +2326,38 @@ impl AppState {
                         );
                     }
 
-                    // Subtitle: Pin + Source App + Relative Time
-                    let mut sub = String::new();
-                    if item.pinned {
-                        sub.push_str("📌 ");
-                    }
-                    if !item.source_app.is_empty() {
-                        sub.push_str(&item.source_app);
-                        sub.push_str(" · ");
-                    }
-                    sub.push_str(&format_relative_time(item.updated_at));
-                    if let Some(fid) = item.folder_id {
-                        if let Some(f) = self.folders.iter().find(|fl| fl.id == fid) {
-                            sub.push_str(" · 📁 ");
-                            sub.push_str(&f.name);
+                    if !compact && row_h >= 50.0 {
+                        // Subtitle: Pin + Source App + Relative Time
+                        let mut sub = String::new();
+                        if item.pinned {
+                            sub.push_str("📌 ");
                         }
-                    }
+                        if !item.source_app.is_empty() {
+                            sub.push_str(&item.source_app);
+                            sub.push_str(" · ");
+                        }
+                        sub.push_str(&format_relative_time(item.updated_at));
+                        if let Some(fid) = item.folder_id {
+                            if let Some(f) = self.folders.iter().find(|fl| fl.id == fid) {
+                                sub.push_str(" · 📁 ");
+                                sub.push_str(&f.name);
+                            }
+                        }
 
-                    rt.DrawText(
-                        &to_wide(&sub),
-                        &self.fmt_small,
-                        &D2D_RECT_F {
-                            left: card_rect.left + 10.0,
-                            top: card_rect.top + 35.0,
-                            right: card_rect.right - 10.0,
-                            bottom: card_rect.bottom - 6.0,
-                        },
-                        if item.pinned { &b_pin } else { &b_muted },
-                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                        Default::default(),
-                    );
+                        rt.DrawText(
+                            &to_wide(&sub),
+                            &self.fmt_small,
+                            &D2D_RECT_F {
+                                left: card_rect.left + 10.0,
+                                top: card_rect.top + 35.0,
+                                right: card_rect.right - 10.0,
+                                bottom: card_rect.bottom - 6.0,
+                            },
+                            if item.pinned { &b_pin } else { &b_muted },
+                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                            Default::default(),
+                        );
+                    }
 
                     hits.push(HitRect {
                         rect: card_rect,
@@ -2178,12 +2375,13 @@ impl AppState {
                     let max_scroll = (self.items.len() - visible_rows) as f32;
                     let ratio = (self.scroll_offset as f32 / max_scroll).clamp(0.0, 1.0);
                     let thumb_y = track_top + ratio * (track_h - thumb_h);
+                    let sb_right = if compact { w - 7.0 } else { split_x - 3.0 };
                     rt.FillRoundedRectangle(
                         &D2D1_ROUNDED_RECT {
                             rect: D2D_RECT_F {
-                                left: split_x - 8.0,
+                                left: sb_right - 5.0,
                                 top: thumb_y,
-                                right: split_x - 3.0,
+                                right: sb_right,
                                 bottom: thumb_y + thumb_h,
                             },
                             radiusX: 2.5,
@@ -2194,6 +2392,7 @@ impl AppState {
                 }
             }
 
+            if !compact {
             // Right preview panel
             let prev_rect = D2D_RECT_F {
                 left: split_x + 4.0,
@@ -2669,6 +2868,7 @@ impl AppState {
                     action: UiAction::DeleteSelected,
                 });
             }
+            } // end if !compact
 
             // --- FOOTER BAR ---
             let (total, pinned) = self.cached_stats;
@@ -2678,6 +2878,11 @@ impl AppState {
             };
             let footer_text = if let Some(ref msg) = self.status_message {
                 msg.clone()
+            } else if compact {
+                format!(
+                    "Tıkla: Yapıştır · Sağ Tık: Menü · Toplam: {} ({} sabit)",
+                    total, pinned
+                )
             } else {
                 format!(
                     "↑↓ Gezin · ↵ Yapıştır · {} Düz Metin · {}+1..9 Hızlı · {} Sabit · Toplam: {} ({} sabit)",
@@ -2694,13 +2899,31 @@ impl AppState {
                 &D2D_RECT_F {
                     left: 18.0,
                     top: h - 26.0,
-                    right: w - 18.0,
+                    right: w - 24.0,
                     bottom: h - 6.0,
                 },
                 &b_muted,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 Default::default(),
             );
+
+            // Bottom-right resize grip indicator
+            for i in 0..3 {
+                let d = (i as f32) * 3.5;
+                rt.DrawLine(
+                    windows::Win32::Graphics::Direct2D::Common::D2D_POINT_2F {
+                        x: w - 13.0 + d,
+                        y: h - 5.0,
+                    },
+                    windows::Win32::Graphics::Direct2D::Common::D2D_POINT_2F {
+                        x: w - 5.0,
+                        y: h - 13.0 + d,
+                    },
+                    &b_border,
+                    1.2,
+                    None,
+                );
+            }
 
             // --- SETTINGS & KEYBINDINGS OVERLAY ---
             if self.show_settings {
