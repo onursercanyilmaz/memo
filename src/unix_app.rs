@@ -10,6 +10,10 @@ use crate::unix_platform::{
     is_accessibility_trusted, load_tray_icon, load_window_icon, open_accessibility_settings,
     open_url, write_pasteboard_files, write_pasteboard_image_png, write_pasteboard_rich_text,
 };
+use crate::voice::{
+    has_voice_profile, set_voice_sensitivity, start_voice_enrollment_cb, start_voice_listener_cb,
+    stop_voice_listener, VoiceNotify, VoiceProfile,
+};
 use arboard::Clipboard;
 use eframe::egui;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
@@ -364,6 +368,8 @@ enum WakeEvent {
     OpenSettings,
     TogglePause,
     Quit,
+    VoiceWake,
+    VoiceEnroll(usize),
 }
 
 struct UnixMemoApp {
@@ -372,6 +378,7 @@ struct UnixMemoApp {
     clipboard: Option<Clipboard>,
     cmd_tx: Sender<ClipboardCmd>,
     evt_rx: Receiver<ClipboardEvent>,
+    wake_tx: Sender<WakeEvent>,
     wake_rx: Receiver<WakeEvent>,
     hotkey_manager: Option<GlobalHotKeyManager>,
     registered_toggle_hotkey: Option<global_hotkey::hotkey::HotKey>,
@@ -410,6 +417,7 @@ struct UnixMemoApp {
     applied_theme: Option<ThemeMode>,
     texture_cache: HashMap<String, egui::TextureHandle>,
     texture_order: Vec<String>,
+    voice_enrolling: u8,
 }
 
 impl UnixMemoApp {
@@ -459,12 +467,24 @@ impl UnixMemoApp {
         let max_items_input = settings.max_items.to_string();
         let retention_days_input = settings.retention_days.to_string();
 
+        if settings.voice_wake_enabled && has_voice_profile() {
+            let tx_v = wake_tx.clone();
+            let ctx_v = cc.egui_ctx.clone();
+            start_voice_listener_cb(settings.voice_sensitivity, move |ev| {
+                if let VoiceNotify::Wake = ev {
+                    let _ = tx_v.send(WakeEvent::VoiceWake);
+                    ctx_v.request_repaint();
+                }
+            });
+        }
+
         let mut app = Self {
             db,
             settings,
             clipboard,
             cmd_tx,
             evt_rx,
+            wake_tx,
             wake_rx,
             hotkey_manager,
             registered_toggle_hotkey,
@@ -499,6 +519,7 @@ impl UnixMemoApp {
             applied_theme: None,
             texture_cache: HashMap::new(),
             texture_order: Vec::new(),
+            voice_enrolling: 0,
         };
         app.reload();
         app
@@ -930,9 +951,53 @@ impl UnixMemoApp {
                     self.toggle_pause();
                 }
                 WakeEvent::Quit => {
+                    stop_voice_listener();
                     let _ = self.cmd_tx.send(ClipboardCmd::Shutdown);
                     self.force_quit = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                WakeEvent::VoiceWake => {
+                    if !self.window_visible {
+                        self.show_window(ctx);
+                    }
+                }
+                WakeEvent::VoiceEnroll(step) => {
+                    match step {
+                        1..=3 => {
+                            self.voice_enrolling = step as u8;
+                            self.set_status(if self.settings.language == UiLanguage::Turkish {
+                                format!("Ses kaydı {}/3: Şimdi 'Memo' deyin...", step)
+                            } else {
+                                format!("Recording {}/3: Say 'Memo' now...", step)
+                            });
+                        }
+                        4 => {
+                            self.voice_enrolling = 0;
+                            self.settings.voice_wake_enabled = true;
+                            let _ = self.settings.save();
+                            let tx_v = self.wake_tx.clone();
+                            let ctx_v = ctx.clone();
+                            start_voice_listener_cb(self.settings.voice_sensitivity, move |ev| {
+                                if let VoiceNotify::Wake = ev {
+                                    let _ = tx_v.send(WakeEvent::VoiceWake);
+                                    ctx_v.request_repaint();
+                                }
+                            });
+                            self.set_status(tr(
+                                self.settings.language == UiLanguage::Turkish,
+                                "Voice profile saved and enabled!",
+                                "Ses profili kaydedildi ve aktif edildi!",
+                            ));
+                        }
+                        _ => {
+                            self.voice_enrolling = 0;
+                            self.set_status(tr(
+                                self.settings.language == UiLanguage::Turkish,
+                                "Voice enrollment failed (check microphone).",
+                                "Ses kaydı tamamlanamadı (mikrofonu kontrol edin).",
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -1490,6 +1555,95 @@ impl eframe::App for UnixMemoApp {
                     }
 
                     ui.separator();
+                    // Optional Personal Voice Wake-Word ("Memo")
+                    ui.horizontal(|ui| {
+                        let has_prof = has_voice_profile();
+                        let voice_lbl = if self.voice_enrolling > 0 {
+                            if is_tr {
+                                format!("🎙 Kayıt {}/3: 'Memo' de...", self.voice_enrolling)
+                            } else {
+                                format!("🎙 Rec {}/3: Say 'Memo'...", self.voice_enrolling)
+                            }
+                        } else if self.settings.voice_wake_enabled {
+                            tr(is_tr, "🎙 Voice Wake: ON", "🎙 Sesle Aç: Açık").to_string()
+                        } else {
+                            tr(is_tr, "🎙 Voice Wake: OFF", "🎙 Sesle Aç: Kapalı").to_string()
+                        };
+                        if ui.button(voice_lbl).clicked() {
+                            if !self.settings.voice_wake_enabled {
+                                if has_prof {
+                                    self.settings.voice_wake_enabled = true;
+                                    let _ = self.settings.save();
+                                    let tx_v = self.wake_tx.clone();
+                                    let ctx_v = ctx.clone();
+                                    start_voice_listener_cb(
+                                        self.settings.voice_sensitivity,
+                                        move |ev| {
+                                            if let VoiceNotify::Wake = ev {
+                                                let _ = tx_v.send(WakeEvent::VoiceWake);
+                                                ctx_v.request_repaint();
+                                            }
+                                        },
+                                    );
+                                } else {
+                                    self.voice_enrolling = 1;
+                                    let tx_v = self.wake_tx.clone();
+                                    let ctx_v = ctx.clone();
+                                    start_voice_enrollment_cb(
+                                        self.settings.voice_sensitivity,
+                                        move |ev| {
+                                            if let VoiceNotify::EnrollStep(s) = ev {
+                                                let _ = tx_v.send(WakeEvent::VoiceEnroll(s));
+                                                ctx_v.request_repaint();
+                                            }
+                                        },
+                                    );
+                                }
+                            } else {
+                                self.settings.voice_wake_enabled = false;
+                                let _ = self.settings.save();
+                                stop_voice_listener();
+                            }
+                        }
+                        let enroll_lbl = if has_prof {
+                            tr(is_tr, "Re-record", "Yeniden Kaydet")
+                        } else {
+                            tr(is_tr, "Record 3× 'Memo'", "3× 'Memo' Kaydet")
+                        };
+                        if ui.button(enroll_lbl).clicked() {
+                            self.voice_enrolling = 1;
+                            let tx_v = self.wake_tx.clone();
+                            let ctx_v = ctx.clone();
+                            start_voice_enrollment_cb(
+                                self.settings.voice_sensitivity,
+                                move |ev| {
+                                    if let VoiceNotify::EnrollStep(s) = ev {
+                                        let _ = tx_v.send(WakeEvent::VoiceEnroll(s));
+                                        ctx_v.request_repaint();
+                                    }
+                                },
+                            );
+                        }
+                        let sens_lbl = match self.settings.voice_sensitivity {
+                            0 => tr(is_tr, "Range: Close", "Mesafe: Yakın"),
+                            2 => tr(is_tr, "Range: Wide", "Mesafe: Geniş"),
+                            _ => tr(is_tr, "Range: Medium", "Mesafe: Orta"),
+                        };
+                        if ui.button(sens_lbl).clicked() {
+                            self.settings.voice_sensitivity =
+                                (self.settings.voice_sensitivity + 1) % 3;
+                            let _ = self.settings.save();
+                            set_voice_sensitivity(self.settings.voice_sensitivity);
+                        }
+                        if has_prof && ui.button(tr(is_tr, "Delete", "Sil")).clicked() {
+                            self.settings.voice_wake_enabled = false;
+                            let _ = self.settings.save();
+                            stop_voice_listener();
+                            VoiceProfile::delete();
+                        }
+                    });
+
+                    ui.separator();
                     ui.horizontal(|ui| {
                         ui.label(tr(is_tr, "Max unpinned items:", "Maks. kayıt:"));
                         if ui
@@ -1545,6 +1699,95 @@ impl eframe::App for UnixMemoApp {
                             .cmd_tx
                             .send(ClipboardCmd::UpdateSettings(self.settings.clone()));
                     }
+
+                    ui.separator();
+                    // Optional Personal Voice Wake-Word ("Memo")
+                    ui.horizontal(|ui| {
+                        let has_prof = has_voice_profile();
+                        let voice_lbl = if self.voice_enrolling > 0 {
+                            if is_tr {
+                                format!("🎙 Kayıt {}/3: 'Memo' de...", self.voice_enrolling)
+                            } else {
+                                format!("🎙 Rec {}/3: Say 'Memo'...", self.voice_enrolling)
+                            }
+                        } else if self.settings.voice_wake_enabled {
+                            tr(is_tr, "🎙 Voice Wake: ON", "🎙 Sesle Aç: Açık").to_string()
+                        } else {
+                            tr(is_tr, "🎙 Voice Wake: OFF", "🎙 Sesle Aç: Kapalı").to_string()
+                        };
+                        if ui.button(voice_lbl).clicked() {
+                            if !self.settings.voice_wake_enabled {
+                                if has_prof {
+                                    self.settings.voice_wake_enabled = true;
+                                    let _ = self.settings.save();
+                                    let tx_v = self.wake_tx.clone();
+                                    let ctx_v = ctx.clone();
+                                    start_voice_listener_cb(
+                                        self.settings.voice_sensitivity,
+                                        move |ev| {
+                                            if let VoiceNotify::Wake = ev {
+                                                let _ = tx_v.send(WakeEvent::VoiceWake);
+                                                ctx_v.request_repaint();
+                                            }
+                                        },
+                                    );
+                                } else {
+                                    self.voice_enrolling = 1;
+                                    let tx_v = self.wake_tx.clone();
+                                    let ctx_v = ctx.clone();
+                                    start_voice_enrollment_cb(
+                                        self.settings.voice_sensitivity,
+                                        move |ev| {
+                                            if let VoiceNotify::EnrollStep(s) = ev {
+                                                let _ = tx_v.send(WakeEvent::VoiceEnroll(s));
+                                                ctx_v.request_repaint();
+                                            }
+                                        },
+                                    );
+                                }
+                            } else {
+                                self.settings.voice_wake_enabled = false;
+                                let _ = self.settings.save();
+                                stop_voice_listener();
+                            }
+                        }
+                        let enroll_lbl = if has_prof {
+                            tr(is_tr, "Re-record", "Yeniden Kaydet")
+                        } else {
+                            tr(is_tr, "Record 3× 'Memo'", "3× 'Memo' Kaydet")
+                        };
+                        if ui.button(enroll_lbl).clicked() {
+                            self.voice_enrolling = 1;
+                            let tx_v = self.wake_tx.clone();
+                            let ctx_v = ctx.clone();
+                            start_voice_enrollment_cb(
+                                self.settings.voice_sensitivity,
+                                move |ev| {
+                                    if let VoiceNotify::EnrollStep(s) = ev {
+                                        let _ = tx_v.send(WakeEvent::VoiceEnroll(s));
+                                        ctx_v.request_repaint();
+                                    }
+                                },
+                            );
+                        }
+                        let sens_lbl = match self.settings.voice_sensitivity {
+                            0 => tr(is_tr, "Range: Close", "Mesafe: Yakın"),
+                            2 => tr(is_tr, "Range: Wide", "Mesafe: Geniş"),
+                            _ => tr(is_tr, "Range: Medium", "Mesafe: Orta"),
+                        };
+                        if ui.button(sens_lbl).clicked() {
+                            self.settings.voice_sensitivity =
+                                (self.settings.voice_sensitivity + 1) % 3;
+                            let _ = self.settings.save();
+                            set_voice_sensitivity(self.settings.voice_sensitivity);
+                        }
+                        if has_prof && ui.button(tr(is_tr, "Delete", "Sil")).clicked() {
+                            self.settings.voice_wake_enabled = false;
+                            let _ = self.settings.save();
+                            stop_voice_listener();
+                            VoiceProfile::delete();
+                        }
+                    });
 
                     ui.separator();
                     ui.horizontal(|ui| {

@@ -10,7 +10,6 @@ mod paste;
 mod tray;
 #[cfg(target_os = "windows")]
 mod ui;
-#[cfg(target_os = "windows")]
 mod voice;
 #[cfg(not(target_os = "windows"))]
 mod unix_app;

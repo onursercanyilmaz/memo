@@ -6,17 +6,31 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
+
+#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
+#[cfg(target_os = "windows")]
 use windows::Win32::Media::Audio::{
     waveInAddBuffer, waveInClose, waveInOpen, waveInPrepareHeader, waveInReset, waveInStart,
     waveInStop, waveInUnprepareHeader, CALLBACK_EVENT, HWAVEIN, WAVEFORMATEX, WAVEHDR,
     WAVE_FORMAT_PCM, WAVE_MAPPER,
 };
+#[cfg(target_os = "windows")]
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
+#[cfg(target_os = "windows")]
 pub const WM_VOICE_WAKE: u32 = 0x8000 + 4; // WM_APP + 4
+#[cfg(target_os = "windows")]
 pub const WM_VOICE_ENROLL_PROGRESS: u32 = 0x8000 + 5; // WM_APP + 5
+
+#[cfg(not(target_os = "windows"))]
+#[derive(Debug, Clone, Copy)]
+pub enum VoiceNotify {
+    Wake,
+    EnrollStep(usize),
+}
 
 const SAMPLE_RATE: u32 = 16_000;
 const CHUNK_SAMPLES: usize = 800; // 50 ms at 16 kHz
@@ -185,7 +199,6 @@ pub fn dtw_cosine_distance(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
     if n == 0 || m == 0 {
         return 1.0;
     }
-    // Reject extreme length mismatches (>2.2x)
     if (n as f32) > (m as f32) * 2.2 || (m as f32) > (n as f32) * 2.2 {
         return 1.0;
     }
@@ -224,6 +237,7 @@ pub fn match_profile(profile: &VoiceProfile, candidate: &[Vec<f32>], sens: u8) -
         <= thresh
 }
 
+#[cfg(target_os = "windows")]
 struct AudioCapture {
     hwi: HWAVEIN,
     event: HANDLE,
@@ -231,82 +245,87 @@ struct AudioCapture {
     headers: [Box<WAVEHDR>; 2],
 }
 
+#[cfg(target_os = "windows")]
 impl AudioCapture {
-    unsafe fn open() -> Option<Self> {
-        let ev = CreateEventW(None, false, false, None).ok()?;
-        let wfx = WAVEFORMATEX {
-            wFormatTag: WAVE_FORMAT_PCM as u16,
-            nChannels: 1,
-            nSamplesPerSec: SAMPLE_RATE,
-            nAvgBytesPerSec: SAMPLE_RATE * 2,
-            nBlockAlign: 2,
-            wBitsPerSample: 16,
-            cbSize: 0,
-        };
-        let mut hwi = HWAVEIN::default();
-        let res = waveInOpen(
-            Some(&mut hwi),
-            WAVE_MAPPER,
-            &wfx,
-            ev.0 as usize,
-            0,
-            CALLBACK_EVENT,
-        );
-        if res != 0 {
-            let _ = CloseHandle(ev);
-            return None;
+    fn open() -> Option<Self> {
+        unsafe {
+            let ev = CreateEventW(None, false, false, None).ok()?;
+            let wfx = WAVEFORMATEX {
+                wFormatTag: WAVE_FORMAT_PCM as u16,
+                nChannels: 1,
+                nSamplesPerSec: SAMPLE_RATE,
+                nAvgBytesPerSec: SAMPLE_RATE * 2,
+                nBlockAlign: 2,
+                wBitsPerSample: 16,
+                cbSize: 0,
+            };
+            let mut hwi = HWAVEIN::default();
+            let res = waveInOpen(
+                Some(&mut hwi),
+                WAVE_MAPPER,
+                &wfx,
+                ev.0 as usize,
+                0,
+                CALLBACK_EVENT,
+            );
+            if res != 0 {
+                let _ = CloseHandle(ev);
+                return None;
+            }
+
+            let mut bufs = [vec![0i16; CHUNK_SAMPLES], vec![0i16; CHUNK_SAMPLES]];
+            let mut hdrs = [
+                Box::new(WAVEHDR {
+                    lpData: windows::core::PSTR(bufs[0].as_mut_ptr() as *mut u8),
+                    dwBufferLength: (CHUNK_SAMPLES * 2) as u32,
+                    ..Default::default()
+                }),
+                Box::new(WAVEHDR {
+                    lpData: windows::core::PSTR(bufs[1].as_mut_ptr() as *mut u8),
+                    dwBufferLength: (CHUNK_SAMPLES * 2) as u32,
+                    ..Default::default()
+                }),
+            ];
+
+            for h in &mut hdrs {
+                waveInPrepareHeader(hwi, h.as_mut(), std::mem::size_of::<WAVEHDR>() as u32);
+                waveInAddBuffer(hwi, h.as_mut(), std::mem::size_of::<WAVEHDR>() as u32);
+            }
+            waveInStart(hwi);
+
+            Some(Self {
+                hwi,
+                event: ev,
+                buffers: bufs,
+                headers: hdrs,
+            })
         }
-
-        let mut bufs = [vec![0i16; CHUNK_SAMPLES], vec![0i16; CHUNK_SAMPLES]];
-        let mut hdrs = [
-            Box::new(WAVEHDR {
-                lpData: windows::core::PSTR(bufs[0].as_mut_ptr() as *mut u8),
-                dwBufferLength: (CHUNK_SAMPLES * 2) as u32,
-                ..Default::default()
-            }),
-            Box::new(WAVEHDR {
-                lpData: windows::core::PSTR(bufs[1].as_mut_ptr() as *mut u8),
-                dwBufferLength: (CHUNK_SAMPLES * 2) as u32,
-                ..Default::default()
-            }),
-        ];
-
-        for h in &mut hdrs {
-            waveInPrepareHeader(hwi, h.as_mut(), std::mem::size_of::<WAVEHDR>() as u32);
-            waveInAddBuffer(hwi, h.as_mut(), std::mem::size_of::<WAVEHDR>() as u32);
-        }
-        waveInStart(hwi);
-
-        Some(Self {
-            hwi,
-            event: ev,
-            buffers: bufs,
-            headers: hdrs,
-        })
     }
 
-    unsafe fn next_chunk(&mut self, stop: &AtomicBool) -> Option<Vec<i16>> {
-        while !stop.load(Ordering::Relaxed) {
-            for idx in 0..2 {
-                // WHDR_DONE = 0x00000001
-                if (self.headers[idx].dwFlags & 1) != 0 {
-                    let count = (self.headers[idx].dwBytesRecorded as usize) / 2;
-                    let out = self.buffers[idx][..count].to_vec();
-                    self.headers[idx].dwFlags &= !1;
-                    waveInAddBuffer(
-                        self.hwi,
-                        self.headers[idx].as_mut(),
-                        std::mem::size_of::<WAVEHDR>() as u32,
-                    );
-                    return Some(out);
+    fn next_chunk(&mut self, stop: &AtomicBool) -> Option<Vec<i16>> {
+        unsafe {
+            while !stop.load(Ordering::Relaxed) {
+                for idx in 0..2 {
+                    if (self.headers[idx].dwFlags & 1) != 0 {
+                        let count = (self.headers[idx].dwBytesRecorded as usize) / 2;
+                        let out = self.buffers[idx][..count].to_vec();
+                        self.headers[idx].dwFlags &= !1;
+                        waveInAddBuffer(
+                            self.hwi,
+                            self.headers[idx].as_mut(),
+                            std::mem::size_of::<WAVEHDR>() as u32,
+                        );
+                        return Some(out);
+                    }
                 }
+                let _ = WaitForSingleObject(self.event, 100);
             }
-            let _ = WaitForSingleObject(self.event, 100);
+            None
         }
-        None
     }
 }
 
+#[cfg(target_os = "windows")]
 impl Drop for AudioCapture {
     fn drop(&mut self) {
         unsafe {
@@ -321,6 +340,96 @@ impl Drop for AudioCapture {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
+struct AudioCapture {
+    _stream: cpal::Stream,
+    rx: std::sync::mpsc::Receiver<Vec<i16>>,
+}
+
+#[cfg(not(target_os = "windows"))]
+impl AudioCapture {
+    fn open() -> Option<Self> {
+        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+        let host = cpal::default_host();
+        let device = host.default_input_device()?;
+        let supported = device.default_input_config().ok()?;
+        let in_rate = supported.sample_rate().0;
+        let channels = supported.channels() as usize;
+        let config: cpal::StreamConfig = supported.clone().into();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<i16>>(64);
+
+        let ratio = (in_rate as f32) / (SAMPLE_RATE as f32);
+        let mut accum_pos = 0.0f32;
+        let mut pending: Vec<i16> = Vec::with_capacity(CHUNK_SAMPLES);
+
+        let stream = match supported.sample_format() {
+            cpal::SampleFormat::F32 => device
+                .build_input_stream(
+                    &config,
+                    move |data: &[f32], _| {
+                        let frames = data.len() / channels.max(1);
+                        let mut i = accum_pos;
+                        while (i as usize) < frames {
+                            let idx = (i as usize) * channels;
+                            let mut sum = 0.0f32;
+                            for c in 0..channels {
+                                sum += data[idx + c];
+                            }
+                            let mono = (sum / (channels as f32)).clamp(-1.0, 1.0);
+                            pending.push((mono * 32767.0) as i16);
+                            if pending.len() >= CHUNK_SAMPLES {
+                                let _ = tx.try_send(std::mem::take(&mut pending));
+                            }
+                            i += ratio;
+                        }
+                        accum_pos = i - (frames as f32);
+                    },
+                    |_| {},
+                    None,
+                )
+                .ok()?,
+            cpal::SampleFormat::I16 => device
+                .build_input_stream(
+                    &config,
+                    move |data: &[i16], _| {
+                        let frames = data.len() / channels.max(1);
+                        let mut i = accum_pos;
+                        while (i as usize) < frames {
+                            let idx = (i as usize) * channels;
+                            let mut sum = 0i32;
+                            for c in 0..channels {
+                                sum += data[idx + c] as i32;
+                            }
+                            pending.push((sum / (channels as i32)) as i16);
+                            if pending.len() >= CHUNK_SAMPLES {
+                                let _ = tx.try_send(std::mem::take(&mut pending));
+                            }
+                            i += ratio;
+                        }
+                        accum_pos = i - (frames as f32);
+                    },
+                    |_| {},
+                    None,
+                )
+                .ok()?,
+            _ => return None,
+        };
+        stream.play().ok()?;
+        Some(Self { _stream: stream, rx })
+    }
+
+    fn next_chunk(&mut self, stop: &AtomicBool) -> Option<Vec<i16>> {
+        while !stop.load(Ordering::Relaxed) {
+            match self.rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                Ok(chunk) => return Some(chunk),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return None,
+            }
+        }
+        None
+    }
+}
+
 fn capture_one_utterance(
     cap: &mut AudioCapture,
     stop: &AtomicBool,
@@ -332,7 +441,7 @@ fn capture_one_utterance(
     let mut pre_roll: Vec<i16> = Vec::new();
     let mut utterance: Vec<i16> = Vec::new();
 
-    while let Some(chunk) = unsafe { cap.next_chunk(stop) } {
+    while let Some(chunk) = cap.next_chunk(stop) {
         let rms = rms_energy(&chunk);
         if !speaking {
             if rms >= rms_thresh {
@@ -348,7 +457,7 @@ fn capture_one_utterance(
                 }
             } else {
                 active_hits = 0;
-                pre_roll = chunk; // keep last 50ms
+                pre_roll = chunk;
             }
         } else {
             utterance.extend_from_slice(&chunk);
@@ -357,7 +466,6 @@ fn capture_one_utterance(
             } else {
                 silence_hits = 0;
             }
-            // Stop after 200ms silence or max 1.3s utterance
             if silence_hits >= 4 || utterance.len() >= (SAMPLE_RATE as usize) * 13 / 10 {
                 if utterance.len() >= 3200 {
                     return Some(utterance);
@@ -402,7 +510,10 @@ pub fn set_voice_sensitivity(sens: u8) {
     }
 }
 
-pub fn start_voice_listener(hwnd: HWND, sens: u8) {
+fn spawn_listener_with<F>(sens: u8, notify: F)
+where
+    F: Fn() + Send + 'static,
+{
     stop_voice_listener();
     let Some(profile) = VoiceProfile::load() else {
         return;
@@ -411,10 +522,9 @@ pub fn start_voice_listener(hwnd: HWND, sens: u8) {
     let stop_cl = stop.clone();
     let sens_arc = Arc::new(AtomicU8::new(sens));
     let sens_cl = sens_arc.clone();
-    let hwnd_raw = hwnd.0 as isize;
 
     let handle = thread::spawn(move || {
-        let Some(mut cap) = (unsafe { AudioCapture::open() }) else {
+        let Some(mut cap) = AudioCapture::open() else {
             return;
         };
         let mut last_wake = std::time::Instant::now() - std::time::Duration::from_secs(10);
@@ -430,14 +540,7 @@ pub fn start_voice_listener(hwnd: HWND, sens: u8) {
             let feats = extract_features(&utt);
             if match_profile(&profile, &feats, s) {
                 last_wake = std::time::Instant::now();
-                unsafe {
-                    let _ = PostMessageW(
-                        HWND(hwnd_raw as *mut _),
-                        WM_VOICE_WAKE,
-                        WPARAM(0),
-                        LPARAM(0),
-                    );
-                }
+                notify();
             }
         }
     });
@@ -451,23 +554,18 @@ pub fn start_voice_listener(hwnd: HWND, sens: u8) {
     }
 }
 
-pub fn start_voice_enrollment(hwnd: HWND, sens: u8) {
+fn spawn_enrollment_with<F>(sens: u8, notify_step: F)
+where
+    F: Fn(usize) + Send + 'static,
+{
     stop_voice_listener();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_cl = stop.clone();
     let sens_arc = Arc::new(AtomicU8::new(sens));
-    let hwnd_raw = hwnd.0 as isize;
 
     let handle = thread::spawn(move || {
-        let Some(mut cap) = (unsafe { AudioCapture::open() }) else {
-            unsafe {
-                let _ = PostMessageW(
-                    HWND(hwnd_raw as *mut _),
-                    WM_VOICE_ENROLL_PROGRESS,
-                    WPARAM(99), // error
-                    LPARAM(0),
-                );
-            }
+        let Some(mut cap) = AudioCapture::open() else {
+            notify_step(99);
             return;
         };
 
@@ -476,14 +574,7 @@ pub fn start_voice_enrollment(hwnd: HWND, sens: u8) {
             if stop_cl.load(Ordering::Relaxed) {
                 return;
             }
-            unsafe {
-                let _ = PostMessageW(
-                    HWND(hwnd_raw as *mut _),
-                    WM_VOICE_ENROLL_PROGRESS,
-                    WPARAM(step),
-                    LPARAM(0),
-                );
-            }
+            notify_step(step);
             let thresh = sensitivity_rms_threshold(sens).min(0.022);
             if let Some(utt) = capture_one_utterance(&mut cap, &stop_cl, thresh) {
                 let feats = extract_features(&utt);
@@ -497,23 +588,9 @@ pub fn start_voice_enrollment(hwnd: HWND, sens: u8) {
         if templates.len() >= 2 {
             let prof = VoiceProfile { templates };
             let _ = prof.save();
-            unsafe {
-                let _ = PostMessageW(
-                    HWND(hwnd_raw as *mut _),
-                    WM_VOICE_ENROLL_PROGRESS,
-                    WPARAM(4), // done
-                    LPARAM(0),
-                );
-            }
+            notify_step(4);
         } else {
-            unsafe {
-                let _ = PostMessageW(
-                    HWND(hwnd_raw as *mut _),
-                    WM_VOICE_ENROLL_PROGRESS,
-                    WPARAM(99),
-                    LPARAM(0),
-                );
-            }
+            notify_step(99);
         }
     });
 
@@ -526,13 +603,54 @@ pub fn start_voice_enrollment(hwnd: HWND, sens: u8) {
     }
 }
 
+#[cfg(target_os = "windows")]
+pub fn start_voice_listener(hwnd: HWND, sens: u8) {
+    let hwnd_raw = hwnd.0 as isize;
+    spawn_listener_with(sens, move || unsafe {
+        let _ = PostMessageW(
+            HWND(hwnd_raw as *mut _),
+            WM_VOICE_WAKE,
+            WPARAM(0),
+            LPARAM(0),
+        );
+    });
+}
+
+#[cfg(target_os = "windows")]
+pub fn start_voice_enrollment(hwnd: HWND, sens: u8) {
+    let hwnd_raw = hwnd.0 as isize;
+    spawn_enrollment_with(sens, move |step| unsafe {
+        let _ = PostMessageW(
+            HWND(hwnd_raw as *mut _),
+            WM_VOICE_ENROLL_PROGRESS,
+            WPARAM(step),
+            LPARAM(0),
+        );
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn start_voice_listener_cb<F>(sens: u8, cb: F)
+where
+    F: Fn(VoiceNotify) + Send + 'static,
+{
+    spawn_listener_with(sens, move || cb(VoiceNotify::Wake));
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn start_voice_enrollment_cb<F>(sens: u8, cb: F)
+where
+    F: Fn(VoiceNotify) + Send + 'static,
+{
+    spawn_enrollment_with(sens, move |step| cb(VoiceNotify::EnrollStep(step)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn test_voice_features_and_dtw_self_match() {
-        // Synthesize a two-syllable harmonic utterance ("Me-mo" proxy)
         let mut s1 = Vec::with_capacity(9600);
         for i in 0..9600 {
             let t = (i as f32) / 16000.0;
@@ -541,7 +659,6 @@ mod tests {
             let val = env * (0.6 * (2.0 * PI * f * t).sin() + 0.3 * (2.0 * PI * 3.0 * f * t).sin());
             s1.push((val * 12000.0) as i16);
         }
-        // Different speaker pitch/formant
         let mut s_other = Vec::with_capacity(9600);
         for i in 0..9600 {
             let t = (i as f32) / 16000.0;
