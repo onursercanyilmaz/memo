@@ -2093,21 +2093,42 @@ impl AppState {
                     right: tx + fw,
                     bottom: ty + th,
                 };
-                let label = if active {
-                    format!("📁 {}  ×", folder.name)
-                } else {
-                    format!("📁 {}", folder.name)
-                };
-                Self::draw_pill(
-                    &rt,
-                    &self.fmt_center,
-                    r,
-                    &label,
-                    if active { &b_accent_soft } else { &b_surface },
-                    if active { &b_accent } else { &b_border },
-                    if active { &b_accent } else { &b_text },
-                );
                 if active {
+                    Self::draw_pill(
+                        &rt,
+                        &self.fmt_center,
+                        r,
+                        "",
+                        &b_accent_soft,
+                        &b_accent,
+                        &b_accent,
+                    );
+                    rt.DrawText(
+                        &to_wide(&format!("📁 {}", folder.name)),
+                        &self.fmt_center,
+                        &D2D_RECT_F {
+                            left: r.left + 6.0,
+                            top: r.top,
+                            right: r.right - 20.0,
+                            bottom: r.bottom,
+                        },
+                        &b_accent,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        Default::default(),
+                    );
+                    rt.DrawText(
+                        &to_wide("×"),
+                        &self.fmt_center,
+                        &D2D_RECT_F {
+                            left: r.right - 22.0,
+                            top: r.top,
+                            right: r.right - 2.0,
+                            bottom: r.bottom,
+                        },
+                        &b_accent,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        Default::default(),
+                    );
                     hits.push(HitRect {
                         rect: D2D_RECT_F {
                             left: r.right - 22.0,
@@ -2117,6 +2138,16 @@ impl AppState {
                         },
                         action: UiAction::DeleteFolder(folder.id),
                     });
+                } else {
+                    Self::draw_pill(
+                        &rt,
+                        &self.fmt_center,
+                        r,
+                        &format!("📁 {}", folder.name),
+                        &b_surface,
+                        &b_border,
+                        &b_text,
+                    );
                 }
                 hits.push(HitRect {
                     rect: r,
