@@ -19,7 +19,7 @@ mod unix_platform;
 
 #[cfg(target_os = "windows")]
 mod win_app {
-    use crate::clipboard::capture_clipboard;
+    use crate::clipboard::{process_raw_clipboard, read_raw_clipboard, RawClipboard};
     use crate::config::{db_path, images_dir, Settings};
     use crate::db::Database;
     use crate::paste::{
@@ -31,6 +31,7 @@ mod win_app {
     };
     use crate::ui::{AppState, WIN_HEIGHT, WIN_WIDTH};
     use std::cell::RefCell;
+    use std::sync::mpsc;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
@@ -46,7 +47,7 @@ mod win_app {
         CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, LoadIconW,
         PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW, SetForegroundWindow,
         SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, HTCAPTION, HWND_TOPMOST, MSG,
-        SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR,
+        SWP_SHOWWINDOW, SW_HIDE, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR,
         WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_HOTKEY,
         WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL,
         WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW,
@@ -54,10 +55,12 @@ mod win_app {
     };
 
     const WM_HIDE_WINDOW: u32 = WM_APP + 2;
+    const WM_CLIP_SAVED: u32 = WM_APP + 3;
 
     thread_local! {
         static APP: RefCell<Option<AppState>> = const { RefCell::new(None) };
         static TRAY: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
+        static CLIP_TX: RefCell<Option<mpsc::Sender<(RawClipboard, usize, u32)>>> = const { RefCell::new(None) };
     }
 
 fn to_wide_null(s: &str) -> Vec<u16> {
@@ -74,7 +77,6 @@ unsafe fn apply_show_window(hwnd: HWND, x: i32, y: i32) {
         WIN_HEIGHT,
         SWP_SHOWWINDOW,
     );
-    let _ = ShowWindow(hwnd, SW_SHOW);
     let _ = SetForegroundWindow(hwnd);
     let _ = InvalidateRect(hwnd, None, false);
 }
@@ -182,22 +184,59 @@ unsafe extern "system" fn wnd_proc(
             TRAY.with(|t| {
                 *t.borrow_mut() = Some(TrayIcon::new(hwnd, paused));
             });
+
+            let (tx, rx) = mpsc::channel::<(RawClipboard, usize, u32)>();
+            let hwnd_val = hwnd.0 as isize;
+            std::thread::spawn(move || {
+                let Ok(bg_db) = Database::open(&db_path()) else {
+                    return;
+                };
+                while let Ok((raw, max_items, retention_days)) = rx.recv() {
+                    if let Some(new_clip) = process_raw_clipboard(raw) {
+                        if bg_db.upsert_clip(new_clip).is_ok() {
+                            let _ = bg_db.enforce_retention(
+                                max_items,
+                                retention_days,
+                                Some(&images_dir()),
+                            );
+                            let target_hwnd = HWND(hwnd_val as *mut _);
+                            let _ = PostMessageW(target_hwnd, WM_CLIP_SAVED, WPARAM(0), LPARAM(0));
+                        }
+                    }
+                }
+            });
+            CLIP_TX.with(|c| {
+                *c.borrow_mut() = Some(tx);
+            });
             LRESULT(0)
         }
         WM_CLIPBOARDUPDATE => {
+            let job = APP.with(|cell| {
+                if let Ok(guard) = cell.try_borrow() {
+                    if let Some(ref app) = *guard {
+                        return read_raw_clipboard(hwnd, &app.settings).map(|raw| {
+                            (raw, app.settings.max_items, app.settings.retention_days)
+                        });
+                    }
+                }
+                None
+            });
+            if let Some(payload) = job {
+                CLIP_TX.with(|c| {
+                    if let Some(ref tx) = *c.borrow() {
+                        let _ = tx.send(payload);
+                    }
+                });
+            }
+            LRESULT(0)
+        }
+        WM_CLIP_SAVED => {
             APP.with(|cell| {
-                if let Some(ref mut app) = *cell.borrow_mut() {
-                    if let Some(new_clip) = capture_clipboard(hwnd, &app.settings) {
-                        if app.db.upsert_clip(new_clip).is_ok() {
-                            let _ = app.db.enforce_retention(
-                                app.settings.max_items,
-                                app.settings.retention_days,
-                                Some(&images_dir()),
-                            );
-                            if app.visible {
-                                app.reload_data();
-                                app.invalidate();
-                            }
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(ref mut app) = *guard {
+                        if app.visible {
+                            app.reload_data();
+                            app.invalidate();
                         }
                     }
                 }
@@ -420,6 +459,9 @@ unsafe extern "system" fn wnd_proc(
         WM_DESTROY => {
             unregister_global_hotkeys(hwnd);
             let _ = RemoveClipboardFormatListener(hwnd);
+            CLIP_TX.with(|c| {
+                *c.borrow_mut() = None;
+            });
             TRAY.with(|t| {
                 *t.borrow_mut() = None;
             });

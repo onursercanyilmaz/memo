@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
     ID2D1SolidColorBrush, D2D1_BITMAP_PROPERTIES, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
+    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
@@ -202,12 +202,26 @@ fn palette(mode: ThemeMode) -> ThemePalette {
     }
 }
 
+struct BrushSet {
+    surface: ID2D1SolidColorBrush,
+    hover: ID2D1SolidColorBrush,
+    sel: ID2D1SolidColorBrush,
+    border: ID2D1SolidColorBrush,
+    accent: ID2D1SolidColorBrush,
+    accent_soft: ID2D1SolidColorBrush,
+    text: ID2D1SolidColorBrush,
+    muted: ID2D1SolidColorBrush,
+    pin: ID2D1SolidColorBrush,
+    danger: ID2D1SolidColorBrush,
+}
+
 pub struct AppState {
     pub hwnd: HWND,
     pub db: Database,
     pub settings: Settings,
     pub items: Vec<ClipItem>,
     pub folders: Vec<Folder>,
+    pub cached_stats: (usize, usize),
     pub selected_idx: usize,
     pub selected_indices: Vec<usize>,
     pub scroll_offset: usize,
@@ -229,12 +243,13 @@ pub struct AppState {
     // Direct2D / DirectWrite resources
     d2d_factory: ID2D1Factory,
     render_target: Option<ID2D1HwndRenderTarget>,
+    brushes: Option<BrushSet>,
     fmt_ui: IDWriteTextFormat,
     fmt_ui_bold: IDWriteTextFormat,
     fmt_small: IDWriteTextFormat,
     fmt_mono: IDWriteTextFormat,
     fmt_center: IDWriteTextFormat,
-    cached_bitmap: Option<(String, ID2D1Bitmap)>,
+    bitmap_cache: Vec<(String, ID2D1Bitmap)>,
     hit_rects: Vec<HitRect>,
     hover_idx: Option<usize>,
 }
@@ -365,6 +380,7 @@ impl AppState {
             settings,
             items: Vec::new(),
             folders: Vec::new(),
+            cached_stats: (0, 0),
             selected_idx: 0,
             selected_indices: Vec::new(),
             scroll_offset: 0,
@@ -385,12 +401,13 @@ impl AppState {
             status_message: None,
             d2d_factory,
             render_target: None,
+            brushes: None,
             fmt_ui,
             fmt_ui_bold,
             fmt_small,
             fmt_mono,
             fmt_center,
-            cached_bitmap: None,
+            bitmap_cache: Vec::new(),
             hit_rects: Vec::new(),
             hover_idx: None,
         };
@@ -428,6 +445,7 @@ impl AppState {
             .db
             .query_clips(&self.search_query, self.active_tab, 200, 0)
             .unwrap_or_default();
+        self.cached_stats = self.db.stats();
         if self.selected_idx >= self.items.len() {
             self.selected_idx = self.items.len().saturating_sub(1);
         }
@@ -491,7 +509,7 @@ impl AppState {
         }
         self.visible = false;
         self.editing_clip_id = None;
-        self.cached_bitmap = None;
+        self.bitmap_cache.clear();
     }
 
     pub fn invalidate(&self) {
@@ -525,42 +543,86 @@ impl AppState {
                     width: (rc.right - rc.left).max(1) as u32,
                     height: (rc.bottom - rc.top).max(1) as u32,
                 },
-                presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+                presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
             };
             if let Ok(rt) = self.d2d_factory.CreateHwndRenderTarget(&props, &hwnd_props) {
                 self.render_target = Some(rt);
+                self.brushes = None;
             }
         }
     }
 
-    fn load_preview_bitmap(&mut self, path: &str) {
-        if let Some((ref cached_path, _)) = self.cached_bitmap {
-            if cached_path == path {
-                return;
-            }
+    fn ensure_brushes(&mut self, rt: &ID2D1RenderTarget) -> bool {
+        if self.brushes.is_some() {
+            return true;
         }
-        self.cached_bitmap = None;
-        let Some(ref rt) = self.render_target else {
-            return;
-        };
-        if let Ok(img) = image::open(path) {
-            let rgba = img.to_rgba8();
-            let (w, h) = rgba.dimensions();
-            // Convert RGBA -> BGRA premultiplied for Direct2D
-            let mut bgra = rgba.into_raw();
-            for px in bgra.chunks_exact_mut(4) {
-                px.swap(0, 2);
-            }
-            let props = D2D1_BITMAP_PROPERTIES {
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                dpiX: 96.0,
-                dpiY: 96.0,
+        let pal = palette(self.settings.theme);
+        unsafe {
+            let (
+                Ok(surface),
+                Ok(hover),
+                Ok(sel),
+                Ok(border),
+                Ok(accent),
+                Ok(accent_soft),
+                Ok(text),
+                Ok(muted),
+                Ok(pin),
+                Ok(danger),
+            ) = (
+                rt.CreateSolidColorBrush(&pal.surface, None),
+                rt.CreateSolidColorBrush(&pal.surface_hover, None),
+                rt.CreateSolidColorBrush(&pal.surface_selected, None),
+                rt.CreateSolidColorBrush(&pal.border, None),
+                rt.CreateSolidColorBrush(&pal.accent, None),
+                rt.CreateSolidColorBrush(&pal.accent_soft, None),
+                rt.CreateSolidColorBrush(&pal.text_primary, None),
+                rt.CreateSolidColorBrush(&pal.text_secondary, None),
+                rt.CreateSolidColorBrush(&pal.pin_color, None),
+                rt.CreateSolidColorBrush(&pal.danger, None),
+            )
+            else {
+                return false;
             };
-            unsafe {
-                if let Ok(bmp) = rt.CreateBitmap(
+            self.brushes = Some(BrushSet {
+                surface,
+                hover,
+                sel,
+                border,
+                accent,
+                accent_soft,
+                text,
+                muted,
+                pin,
+                danger,
+            });
+            true
+        }
+    }
+
+    fn get_or_load_bitmap(&mut self, path: &str) -> Option<ID2D1Bitmap> {
+        if let Some((_, bmp)) = self.bitmap_cache.iter().find(|(p, _)| p == path) {
+            return Some(bmp.clone());
+        }
+        let rt = self.render_target.as_ref()?;
+        let img = image::open(path).ok()?;
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        let mut bgra = rgba.into_raw();
+        for px in bgra.chunks_exact_mut(4) {
+            px.swap(0, 2);
+        }
+        let props = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        unsafe {
+            let bmp = rt
+                .CreateBitmap(
                     D2D_SIZE_U {
                         width: w,
                         height: h,
@@ -568,10 +630,13 @@ impl AppState {
                     Some(bgra.as_ptr() as *const _),
                     w * 4,
                     &props,
-                ) {
-                    self.cached_bitmap = Some((path.to_string(), bmp));
-                }
+                )
+                .ok()?;
+            if self.bitmap_cache.len() >= 8 {
+                self.bitmap_cache.remove(0);
             }
+            self.bitmap_cache.push((path.to_string(), bmp.clone()));
+            Some(bmp)
         }
     }
 
@@ -866,6 +931,7 @@ impl AppState {
                 }
                 UiAction::ToggleTheme => {
                     self.settings.theme = self.settings.theme.next();
+                    self.brushes = None;
                     let _ = self.settings.save();
                     self.apply_dwm_style();
                     self.invalidate();
@@ -1304,19 +1370,34 @@ impl AppState {
             .items
             .get(self.selected_idx)
             .and_then(|it| it.image_path.clone());
-        if let Some(ref p) = selected_img {
-            self.load_preview_bitmap(p);
-        } else {
-            self.cached_bitmap = None;
-        }
+        let preview_bmp = selected_img.as_deref().and_then(|p| self.get_or_load_bitmap(p));
 
         let Some(hwnd_rt) = self.render_target.clone() else {
             return;
         };
         let Ok(rt) = hwnd_rt.cast::<ID2D1RenderTarget>() else {
             self.render_target = None;
+            self.brushes = None;
             return;
         };
+        if !self.ensure_brushes(&rt) {
+            self.render_target = None;
+            return;
+        }
+        let Some(brushes) = self.brushes.as_ref() else {
+            return;
+        };
+        let b_surface = brushes.surface.clone();
+        let b_hover = brushes.hover.clone();
+        let b_sel = brushes.sel.clone();
+        let b_border = brushes.border.clone();
+        let b_accent = brushes.accent.clone();
+        let b_accent_soft = brushes.accent_soft.clone();
+        let b_text = brushes.text.clone();
+        let b_muted = brushes.muted.clone();
+        let b_pin = brushes.pin.clone();
+        let b_danger = brushes.danger.clone();
+
         let pal = palette(self.settings.theme);
         self.hit_rects.clear();
         let mut hits: Vec<HitRect> = Vec::new();
@@ -1329,36 +1410,6 @@ impl AppState {
 
             rt.BeginDraw();
             rt.Clear(Some(&pal.bg));
-
-            let (
-                Ok(b_surface),
-                Ok(b_hover),
-                Ok(b_sel),
-                Ok(b_border),
-                Ok(b_accent),
-                Ok(b_accent_soft),
-                Ok(b_text),
-                Ok(b_muted),
-                Ok(b_pin),
-                Ok(b_danger),
-            ) = (
-                rt.CreateSolidColorBrush(&pal.surface, None),
-                rt.CreateSolidColorBrush(&pal.surface_hover, None),
-                rt.CreateSolidColorBrush(&pal.surface_selected, None),
-                rt.CreateSolidColorBrush(&pal.border, None),
-                rt.CreateSolidColorBrush(&pal.accent, None),
-                rt.CreateSolidColorBrush(&pal.accent_soft, None),
-                rt.CreateSolidColorBrush(&pal.text_primary, None),
-                rt.CreateSolidColorBrush(&pal.text_secondary, None),
-                rt.CreateSolidColorBrush(&pal.pin_color, None),
-                rt.CreateSolidColorBrush(&pal.danger, None),
-            )
-            else {
-                let _ = rt.EndDraw(None, None);
-                self.render_target = None;
-                self.cached_bitmap = None;
-                return;
-            };
 
             // Outer border
             rt.DrawRoundedRectangle(
@@ -2006,7 +2057,7 @@ impl AppState {
                 };
 
                 if item.kind == ClipKind::Image {
-                    if let Some((_, ref bmp)) = self.cached_bitmap {
+                    if let Some(ref bmp) = preview_bmp {
                         let size = bmp.GetSize();
                         let max_w = content_rect.right - content_rect.left;
                         let max_h = content_rect.bottom - content_rect.top;
@@ -2279,7 +2330,7 @@ impl AppState {
             }
 
             // --- FOOTER BAR ---
-            let (total, pinned) = self.db.stats();
+            let (total, pinned) = self.cached_stats;
             let qmod = match self.settings.keybindings.quick_paste_modifier {
                 QuickPasteModifier::Alt => "Alt",
                 QuickPasteModifier::Ctrl => "Ctrl",
@@ -2575,7 +2626,8 @@ impl AppState {
 
             if rt.EndDraw(None, None).is_err() {
                 self.render_target = None;
-                self.cached_bitmap = None;
+                self.brushes = None;
+                self.bitmap_cache.clear();
             }
         }
 

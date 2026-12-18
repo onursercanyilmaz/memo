@@ -8,6 +8,7 @@ use std::io::BufWriter;
 use std::os::windows::ffi::OsStringExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_BITFIELDS, BI_RGB};
@@ -125,25 +126,46 @@ fn open_clipboard_with_retry(hwnd: HWND) -> bool {
     false
 }
 
+fn cached_format(slot: &OnceLock<u32>, name: &str) -> u32 {
+    *slot.get_or_init(|| unsafe {
+        RegisterClipboardFormatW(PCWSTR(to_wide_null(name).as_ptr()))
+    })
+}
+
+fn fmt_exclude() -> u32 {
+    static F: OnceLock<u32> = OnceLock::new();
+    cached_format(&F, "ExcludeClipboardContentFromMonitorProcessing")
+}
+fn fmt_ignore() -> u32 {
+    static F: OnceLock<u32> = OnceLock::new();
+    cached_format(&F, "Clipboard Viewer Ignore")
+}
+fn fmt_history() -> u32 {
+    static F: OnceLock<u32> = OnceLock::new();
+    cached_format(&F, "CanIncludeInClipboardHistory")
+}
+fn fmt_html() -> u32 {
+    static F: OnceLock<u32> = OnceLock::new();
+    cached_format(&F, "HTML Format")
+}
+fn fmt_rtf() -> u32 {
+    static F: OnceLock<u32> = OnceLock::new();
+    cached_format(&F, "Rich Text Format")
+}
+
 fn should_exclude_clipboard() -> bool {
     unsafe {
-        let f_exclude = RegisterClipboardFormatW(PCWSTR(
-            to_wide_null("ExcludeClipboardContentFromMonitorProcessing").as_ptr(),
-        ));
+        let f_exclude = fmt_exclude();
         if f_exclude != 0 && IsClipboardFormatAvailable(f_exclude).is_ok() {
             return true;
         }
 
-        let f_ignore = RegisterClipboardFormatW(PCWSTR(
-            to_wide_null("Clipboard Viewer Ignore").as_ptr(),
-        ));
+        let f_ignore = fmt_ignore();
         if f_ignore != 0 && IsClipboardFormatAvailable(f_ignore).is_ok() {
             return true;
         }
 
-        let f_history = RegisterClipboardFormatW(PCWSTR(
-            to_wide_null("CanIncludeInClipboardHistory").as_ptr(),
-        ));
+        let f_history = fmt_history();
         if f_history != 0 && IsClipboardFormatAvailable(f_history).is_ok() {
             if let Ok(h) = GetClipboardData(f_history) {
                 let ptr = GlobalLock(HGLOBAL(h.0));
@@ -322,7 +344,24 @@ fn decode_dib_to_rgba(dib: &[u8]) -> Option<(i32, i32, Vec<u8>)> {
     Some((width, height, rgba))
 }
 
-pub fn capture_clipboard(hwnd: HWND, settings: &Settings) -> Option<NewClip> {
+pub enum RawClipboard {
+    Files {
+        files: Vec<String>,
+        source_app: String,
+    },
+    Text {
+        text: String,
+        html_data: Option<String>,
+        rtf_data: Option<String>,
+        source_app: String,
+    },
+    Image {
+        dib: Vec<u8>,
+        source_app: String,
+    },
+}
+
+pub fn read_raw_clipboard(hwnd: HWND, settings: &Settings) -> Option<RawClipboard> {
     if settings.paused {
         return None;
     }
@@ -337,13 +376,48 @@ pub fn capture_clipboard(hwnd: HWND, settings: &Settings) -> Option<NewClip> {
         return None;
     }
 
-    let result = (|| -> Option<NewClip> {
+    let result = (|| -> Option<RawClipboard> {
         if should_exclude_clipboard() {
             return None;
         }
 
-        // 1. Files (CF_HDROP)
         if let Some(files) = read_hdrop_files() {
+            return Some(RawClipboard::Files { files, source_app });
+        }
+
+        if let Some(text) = read_utf16_clipboard(CF_UNICODETEXT.0 as u32) {
+            if text.len() > settings.max_text_bytes {
+                return None;
+            }
+            let html_data = read_utf8_clipboard(fmt_html());
+            let rtf_data = read_utf8_clipboard(fmt_rtf());
+            return Some(RawClipboard::Text {
+                text,
+                html_data,
+                rtf_data,
+                source_app,
+            });
+        }
+
+        if let Some(dib) = read_clipboard_bytes(CF_DIB.0 as u32) {
+            if dib.len() > settings.max_image_bytes {
+                return None;
+            }
+            return Some(RawClipboard::Image { dib, source_app });
+        }
+
+        None
+    })();
+
+    unsafe {
+        let _ = CloseClipboard();
+    }
+    result
+}
+
+pub fn process_raw_clipboard(raw: RawClipboard) -> Option<NewClip> {
+    match raw {
+        RawClipboard::Files { files, source_app } => {
             let joined = files.join("\n");
             let hash = sha256_hex(format!("files:{}", joined).as_bytes());
             let summary = if files.len() == 1 {
@@ -351,7 +425,7 @@ pub fn capture_clipboard(hwnd: HWND, settings: &Settings) -> Option<NewClip> {
             } else {
                 format!("{} dosya: {}", files.len(), files[0])
             };
-            return Some(NewClip {
+            Some(NewClip {
                 kind: ClipKind::Files,
                 content_text: summary,
                 html_data: None,
@@ -362,25 +436,17 @@ pub fn capture_clipboard(hwnd: HWND, settings: &Settings) -> Option<NewClip> {
                 file_paths: Some(joined),
                 source_app,
                 content_hash: hash,
-            });
+            })
         }
-
-        // 2. Text / HTML / RTF
-        if let Some(text) = read_utf16_clipboard(CF_UNICODETEXT.0 as u32) {
-            if text.len() > settings.max_text_bytes {
-                return None;
-            }
-            let fmt_html = unsafe {
-                RegisterClipboardFormatW(PCWSTR(to_wide_null("HTML Format").as_ptr()))
-            };
-            let fmt_rtf = unsafe {
-                RegisterClipboardFormatW(PCWSTR(to_wide_null("Rich Text Format").as_ptr()))
-            };
-            let html_data = read_utf8_clipboard(fmt_html);
-            let rtf_data = read_utf8_clipboard(fmt_rtf);
+        RawClipboard::Text {
+            text,
+            html_data,
+            rtf_data,
+            source_app,
+        } => {
             let kind = detect_text_kind(&text);
             let hash = sha256_hex(format!("text:{}", text).as_bytes());
-            return Some(NewClip {
+            Some(NewClip {
                 kind,
                 content_text: text,
                 html_data,
@@ -391,55 +457,42 @@ pub fn capture_clipboard(hwnd: HWND, settings: &Settings) -> Option<NewClip> {
                 file_paths: None,
                 source_app,
                 content_hash: hash,
-            });
+            })
         }
-
-        // 3. Image (CF_DIB)
-        if let Some(dib) = read_clipboard_bytes(CF_DIB.0 as u32) {
-            if dib.len() > settings.max_image_bytes {
-                return None;
-            }
-            if let Some((w, h, rgba)) = decode_dib_to_rgba(&dib) {
-                let hash = sha256_hex(&rgba);
-                let img_path = images_dir().join(format!("{}.png", hash));
-                if !img_path.exists() {
-                    if let Ok(file) = File::create(&img_path) {
-                        let writer = BufWriter::new(file);
-                        let encoder = image::codecs::png::PngEncoder::new_with_quality(
-                            writer,
-                            image::codecs::png::CompressionType::Fast,
-                            image::codecs::png::FilterType::NoFilter,
-                        );
-                        let _ = encoder.write_image(
-                            &rgba,
-                            w as u32,
-                            h as u32,
-                            image::ExtendedColorType::Rgba8,
-                        );
-                    }
+        RawClipboard::Image { dib, source_app } => {
+            let (w, h, rgba) = decode_dib_to_rgba(&dib)?;
+            let hash = sha256_hex(&rgba);
+            let img_path = images_dir().join(format!("{}.png", hash));
+            if !img_path.exists() {
+                if let Ok(file) = File::create(&img_path) {
+                    let writer = BufWriter::new(file);
+                    let encoder = image::codecs::png::PngEncoder::new_with_quality(
+                        writer,
+                        image::codecs::png::CompressionType::Fast,
+                        image::codecs::png::FilterType::NoFilter,
+                    );
+                    let _ = encoder.write_image(
+                        &rgba,
+                        w as u32,
+                        h as u32,
+                        image::ExtendedColorType::Rgba8,
+                    );
                 }
-                return Some(NewClip {
-                    kind: ClipKind::Image,
-                    content_text: format!("Görsel ({}×{})", w, h),
-                    html_data: None,
-                    rtf_data: None,
-                    image_path: Some(img_path.to_string_lossy().to_string()),
-                    image_width: w,
-                    image_height: h,
-                    file_paths: None,
-                    source_app,
-                    content_hash: hash,
-                });
             }
+            Some(NewClip {
+                kind: ClipKind::Image,
+                content_text: format!("Görsel ({}×{})", w, h),
+                html_data: None,
+                rtf_data: None,
+                image_path: Some(img_path.to_string_lossy().to_string()),
+                image_width: w,
+                image_height: h,
+                file_paths: None,
+                source_app,
+                content_hash: hash,
+            })
         }
-
-        None
-    })();
-
-    unsafe {
-        let _ = CloseClipboard();
     }
-    result
 }
 
 fn alloc_global_bytes(bytes: &[u8]) -> Option<HGLOBAL> {
