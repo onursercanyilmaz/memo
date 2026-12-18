@@ -67,13 +67,13 @@
         <img src="logo.png" alt="Memo" class="hero-logo" />
         <div class="pill">
           <span class="pill-dot"></span>
-          <span data-i18n="hero.badge">Open Source · Pure Rust · Windows, macOS &amp; Linux</span>
+          <span data-i18n="hero.badge">v1.0.0 · Open Source · Pure Rust · Windows, macOS &amp; Linux</span>
         </div>
         <h1 data-i18n="hero.title">
           Your clipboard, <span>reimagined in Rust.</span>
         </h1>
         <p class="lead" data-i18n="hero.lead">
-          A modern, ultra-lightweight Ditto alternative. Zero-polling native capture, FTS5 search, customizable global hotkeys, folders, and instant auto-paste — in a single 1.5 MB executable.
+          A modern, ultra-lightweight Ditto alternative. Zero-polling native capture, FTS5 search, resizable compact mode, drag &amp; drop, optional personal voice wake-word, and instant auto-paste — in a single ~1.7 MB executable.
         </p>
         <div class="hero-cta">
           <a href="https://github.com/onursercanyilmaz/memo/releases/latest" class="btn btn-primary" data-i18n="hero.dl">
@@ -107,6 +107,8 @@
         <div class="mockup-shell" id="mockupShell">
           <div class="mock-top">
             <div class="mock-search">Search... (Ctrl+V paste, Ctrl+A select, ↑↓ navigate)</div>
+            <button class="mock-icon-btn" title="Compact / Normal">⊟</button>
+            <button class="mock-icon-btn" title="Pin Always on Top">📌</button>
             <button class="mock-icon-btn" id="mockThemeBtn" title="Toggle Dark/Light">☀</button>
           </div>
           <div class="mock-tabs">
@@ -172,6 +174,21 @@
             <h3 data-i18n="f6.t">Privacy First</h3>
             <p data-i18n="f6.d">Zero telemetry. Honors Windows clipboard exclusion flags and skips password managers like KeePass, 1Password, and Bitwarden.</p>
           </div>
+          <div class="card">
+            <div class="card-icon">📐</div>
+            <h3 data-i18n="f7.t">Resizable &amp; Compact Mode</h3>
+            <p data-i18n="f7.d">Drag any edge to resize or click ⊟ for a single-line mini list with instant 1-click paste. Full per-monitor DPI scaling.</p>
+          </div>
+          <div class="card">
+            <div class="card-icon">🧲</div>
+            <h3 data-i18n="f8.t">Drag &amp; Drop (In &amp; Out)</h3>
+            <p data-i18n="f8.d">Drop files directly into Memo, or drag text, images, and files straight out into any app or folder.</p>
+          </div>
+          <div class="card">
+            <div class="card-icon">🎙️</div>
+            <h3 data-i18n="f9.t">Optional Voice Wake ("Memo")</h3>
+            <p data-i18n="f9.d">Opt-in, 100% local speaker-verified voice activation across Windows, macOS &amp; Linux. Off by default.</p>
+          </div>
         </div>
       </div>
     </section>
@@ -196,6 +213,10 @@
               <tr><td>UI Engine</td><td>Modern Two-Pane Direct2D / egui</td><td>Classic Win32 MFC List</td></tr>
               <tr><td>Smart Hex Color &amp; JSON Previews</td><td>✅ Built-in</td><td>❌</td></tr>
               <tr><td>Custom Key Recorder &amp; Folders</td><td>✅ Built-in</td><td>✅</td></tr>
+              <tr><td>Drag &amp; Drop (In &amp; Out)</td><td>✅ Text, Images &amp; Files</td><td>Limited</td></tr>
+              <tr><td>Resizable &amp; Single-Line Mini Mode</td><td>✅ Responsive + 1-Click Paste</td><td>Compact list only</td></tr>
+              <tr><td>Optional Speaker-Verified Voice Wake</td><td>✅ 100% Local (Win/Mac/Linux)</td><td>❌</td></tr>
+              <tr><td>Per-Monitor DPI &amp; Always-On-Top Pin</td><td>✅ Built-in</td><td>Partial</td></tr>
             </tbody>
           </table>
         </div>
@@ -340,9 +361,9 @@ npx memo-clipboard</pre>
 
       const tr = {
         "nav.features": "Özellikler", "nav.compare": "vs Ditto", "nav.download": "İndir", "nav.shortcuts": "Kısayollar", "nav.cta": "İndir",
-        "hero.badge": "Açık Kaynak · Saf Rust · Windows, macOS & Linux",
+        "hero.badge": "v1.0.0 · Açık Kaynak · Saf Rust · Windows, macOS & Linux",
         "hero.title": "Pano geçmişin, <span>Rust hızıyla.</span>",
-        "hero.lead": "Ditto'ya modern ve ultra-hafif bir alternatif. Sıfır CPU dinleme, FTS5 arama, özelleştirilebilir kısayollar, klasörler ve anında otomatik yapıştırma — tek 1.5 MB dosya.",
+        "hero.lead": "Ditto'ya modern ve ultra-hafif bir alternatif. Sıfır CPU dinleme, FTS5 arama, boyutlandırılabilir tek satırlık mini mod, sürükle-bırak, isteğe bağlı kişisel sesle açma ve anında yapıştırma.",
         "hero.dl": "Son Sürümü İndir",
         "stat.bin": "Tek Dosya Boyutu", "stat.ram": "Boşta Özel Bellek", "stat.open": "Anında Açılış", "stat.cpu": "Boşta CPU Kullanımı",
         "feat.title": "Hız ve günlük akış için tasarlandı",
@@ -353,6 +374,9 @@ npx memo-clipboard</pre>
         "f4.t": "Satır İçi Düzenleme & Sağ Tık", "f4.d": "Ctrl+E veya sağ tık menüsüyle metinleri yerinde düzenle, klasöre taşı veya düz metin yapıştır.",
         "f5.t": "Akıllı Önizleme", "f5.d": "Hex renk kutucukları (#4F8CFF), otomatik JSON formatlama, görsel önizleme ve tek tıkla link açma.",
         "f6.t": "Önce Gizlilik", "f6.d": "Sıfır telemetri. Windows gizli pano işaretlerine uyar; KeePass, 1Password, Bitwarden'ı otomatik atlar.",
+        "f7.t": "Boyutlandırılabilir & Mini Mod", "f7.d": "Kenarlardan boyutlandır veya ⊟ ile tek satırlık kompakt görünüme geçip tek tıkla yapıştır. Tam çoklu monitör DPI desteği.",
+        "f8.t": "Sürükle-Bırak (İçe & Dışa)", "f8.d": "Dosyaları Memo'ya sürükleyip bırak ya da metin, görsel ve dosyaları doğrudan başka uygulamalara sürükle.",
+        "f9.t": "İsteğe Bağlı Sesle Açma (\"Memo\")", "f9.d": "Windows, macOS ve Linux'ta %100 yerel, kişiye özel ses imzalı uyandırma. Varsayılan olarak kapalıdır.",
         "cmp.title": "Memo vs Ditto", "cmp.sub": "2000'ler arayüzü olmadan yerli performans.",
         "dl.title": "Memo'yu Kur", "dl.sub": "Windows, macOS, Linux için indir veya npm CLI ile çalıştır.",
         "dl.inst": "Masaüstü kısayolu, Başlat Menüsü ve isteğe bağlı Windows başlangıcı içerir.",
