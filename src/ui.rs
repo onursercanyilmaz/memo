@@ -1753,7 +1753,9 @@ impl AppState {
 
             // Folder pills (reserve 82px on right for + Klasör)
             for folder in &self.folders {
-                let fw = (folder.name.chars().count() as f32 * 7.5 + 24.0).clamp(56.0, 120.0);
+                let active = self.active_tab == FilterTab::Folder(folder.id);
+                let extra = if active { 38.0 } else { 24.0 };
+                let fw = (folder.name.chars().count() as f32 * 7.5 + extra).clamp(60.0, 134.0);
                 if tx + fw + 84.0 > w - 16.0 {
                     break;
                 }
@@ -1763,8 +1765,11 @@ impl AppState {
                     right: tx + fw,
                     bottom: ty + th,
                 };
-                let active = self.active_tab == FilterTab::Folder(folder.id);
-                let label = format!("📁 {}", folder.name);
+                let label = if active {
+                    format!("📁 {}  ×", folder.name)
+                } else {
+                    format!("📁 {}", folder.name)
+                };
                 Self::draw_pill(
                     &rt,
                     &self.fmt_center,
@@ -1774,6 +1779,17 @@ impl AppState {
                     if active { &b_accent } else { &b_border },
                     if active { &b_accent } else { &b_text },
                 );
+                if active {
+                    hits.push(HitRect {
+                        rect: D2D_RECT_F {
+                            left: r.right - 22.0,
+                            top: r.top,
+                            right: r.right,
+                            bottom: r.bottom,
+                        },
+                        action: UiAction::DeleteFolder(folder.id),
+                    });
+                }
                 hits.push(HitRect {
                     rect: r,
                     action: UiAction::SelectTab(FilterTab::Folder(folder.id)),
