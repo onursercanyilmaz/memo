@@ -117,11 +117,11 @@ pub fn active_process_name() -> String {
 }
 
 fn open_clipboard_with_retry(hwnd: HWND) -> bool {
-    for _ in 0..5 {
+    for _ in 0..3 {
         if unsafe { OpenClipboard(hwnd) }.is_ok() {
             return true;
         }
-        std::thread::sleep(std::time::Duration::from_millis(8));
+        std::thread::sleep(std::time::Duration::from_millis(4));
     }
     false
 }

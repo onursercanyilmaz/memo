@@ -15,16 +15,17 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget, ID2D1RenderTarget,
-    ID2D1SolidColorBrush, D2D1_BITMAP_PROPERTIES, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT,
+    ID2D1SolidColorBrush, D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
+    D2D1_PRESENT_OPTIONS_IMMEDIATELY, D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -245,6 +246,7 @@ pub struct AppState {
     render_target: Option<ID2D1HwndRenderTarget>,
     brushes: Option<BrushSet>,
     fmt_ui: IDWriteTextFormat,
+    fmt_ui_wrap: IDWriteTextFormat,
     fmt_ui_bold: IDWriteTextFormat,
     fmt_small: IDWriteTextFormat,
     fmt_mono: IDWriteTextFormat,
@@ -302,6 +304,16 @@ fn create_text_format(
         } else {
             DWRITE_WORD_WRAPPING_NO_WRAP
         });
+        if !wrap {
+            if let Ok(trim_sign) = dw.CreateEllipsisTrimmingSign(&fmt) {
+                let trim = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    delimiter: 0,
+                    delimiterCount: 0,
+                };
+                let _ = fmt.SetTrimming(&trim, &trim_sign);
+            }
+        }
         fmt
     }
 }
@@ -338,6 +350,9 @@ pub fn parse_hex_color(s: &str) -> Option<(u8, u8, u8)> {
 }
 
 pub fn try_pretty_json(s: &str) -> Option<String> {
+    if s.len() > 32_768 {
+        return None;
+    }
     let t = s.trim();
     if !(t.starts_with('{') || t.starts_with('[')) {
         return None;
@@ -367,6 +382,8 @@ impl AppState {
             unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap() };
 
         let fmt_ui = create_text_format(&dwrite_factory, "Segoe UI", 13.5, false, false, false);
+        let fmt_ui_wrap =
+            create_text_format(&dwrite_factory, "Segoe UI", 13.5, false, false, true);
         let fmt_ui_bold =
             create_text_format(&dwrite_factory, "Segoe UI", 13.5, true, false, false);
         let fmt_small = create_text_format(&dwrite_factory, "Segoe UI", 11.5, false, false, false);
@@ -403,6 +420,7 @@ impl AppState {
             render_target: None,
             brushes: None,
             fmt_ui,
+            fmt_ui_wrap,
             fmt_ui_bold,
             fmt_small,
             fmt_mono,
@@ -443,7 +461,7 @@ impl AppState {
         self.folders = self.db.list_folders().unwrap_or_default();
         self.items = self
             .db
-            .query_clips(&self.search_query, self.active_tab, 200, 0)
+            .query_clips(&self.search_query, self.active_tab, 60, 0)
             .unwrap_or_default();
         self.cached_stats = self.db.stats();
         if self.selected_idx >= self.items.len() {
@@ -1504,7 +1522,7 @@ impl AppState {
                     bottom: search_rect.bottom - 4.0,
                 },
                 search_brush,
-                Default::default(),
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 Default::default(),
             );
 
@@ -1520,7 +1538,7 @@ impl AppState {
                     &self.fmt_center,
                     &clr_rect,
                     &b_muted,
-                    Default::default(),
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
                     Default::default(),
                 );
                 hits.push(HitRect {
@@ -1685,7 +1703,7 @@ impl AppState {
                         bottom: body_top + 100.0,
                     },
                     &b_muted,
-                    Default::default(),
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
                     Default::default(),
                 );
             } else {
@@ -1783,7 +1801,7 @@ impl AppState {
                             bottom: card_rect.top + 30.0,
                         },
                         &b_text,
-                        Default::default(),
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
                         Default::default(),
                     );
 
@@ -1800,7 +1818,7 @@ impl AppState {
                                 bottom: card_rect.top + 28.0,
                             },
                             &b_muted,
-                            Default::default(),
+                            D2D1_DRAW_TEXT_OPTIONS_CLIP,
                             Default::default(),
                         );
                     }
@@ -1832,7 +1850,7 @@ impl AppState {
                             bottom: card_rect.bottom - 6.0,
                         },
                         if item.pinned { &b_pin } else { &b_muted },
-                        Default::default(),
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
                         Default::default(),
                     );
 
@@ -1906,7 +1924,7 @@ impl AppState {
                         bottom: prev_rect.top + 34.0,
                     },
                     &b_accent,
-                    Default::default(),
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
                     Default::default(),
                 );
                 let edit_box = D2D_RECT_F {
@@ -1944,7 +1962,7 @@ impl AppState {
                         bottom: edit_box.bottom - 8.0,
                     },
                     &b_text,
-                    Default::default(),
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
                     Default::default(),
                 );
 
@@ -2012,7 +2030,7 @@ impl AppState {
                         bottom: prev_rect.top + 36.0,
                     },
                     &b_accent,
-                    Default::default(),
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
                     Default::default(),
                 );
                 rt.DrawText(
@@ -2025,7 +2043,7 @@ impl AppState {
                         bottom: prev_rect.bottom - 52.0,
                     },
                     &b_text,
-                    Default::default(),
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
                     Default::default(),
                 );
                 let by = prev_rect.bottom - 42.0;
@@ -2122,14 +2140,14 @@ impl AppState {
                     let fmt = if item.kind == ClipKind::Code || pretty_json.is_some() {
                         &self.fmt_mono
                     } else {
-                        &self.fmt_ui
+                        &self.fmt_ui_wrap
                     };
                     rt.DrawText(
                         &to_wide(&display_text),
                         fmt,
                         &content_rect,
                         &b_text,
-                        Default::default(),
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
                         Default::default(),
                     );
                 }
@@ -2156,7 +2174,7 @@ impl AppState {
                         bottom: prev_rect.bottom - 50.0,
                     },
                     &b_muted,
-                    Default::default(),
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
                     Default::default(),
                 );
 
@@ -2357,7 +2375,7 @@ impl AppState {
                     bottom: h - 6.0,
                 },
                 &b_muted,
-                Default::default(),
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 Default::default(),
             );
 
@@ -2412,7 +2430,7 @@ impl AppState {
                         bottom: modal.top + 42.0,
                     },
                     &b_text,
-                    Default::default(),
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
                     Default::default(),
                 );
 
@@ -2491,7 +2509,7 @@ impl AppState {
                             bottom: sy + 26.0,
                         },
                         &b_text,
-                        Default::default(),
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
                         Default::default(),
                     );
                     Self::draw_pill(
@@ -2580,7 +2598,7 @@ impl AppState {
                             bottom: sy + 26.0,
                         },
                         &b_text,
-                        Default::default(),
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
                         Default::default(),
                     );
                     Self::draw_pill(
@@ -2666,7 +2684,7 @@ impl AppState {
             fmt,
             &rect,
             fg,
-            Default::default(),
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
             Default::default(),
         );
     }
