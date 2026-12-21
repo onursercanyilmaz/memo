@@ -1,0 +1,349 @@
+use crate::config::UiLanguage;
+use crate::i18n::l10n;
+use std::sync::{Mutex, OnceLock};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Gdi::{CreateFontW, GetStockObject, DEFAULT_GUI_FONT, HBRUSH, COLOR_WINDOW};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, SetFocus, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_LWIN,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowTextLengthW,
+    GetWindowTextW, PostMessageW, RegisterClassExW, SendMessageW, SetForegroundWindow,
+    ShowWindow, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, ES_AUTOVSCROLL, ES_MULTILINE, SM_CXSCREEN,
+    SM_CYSCREEN, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SETFONT, WNDCLASSEXW, WS_BORDER,
+    WS_CAPTION, WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    WS_VSCROLL,
+};
+
+pub const WM_DICTATE_RESULT: u32 = 0x8000 + 6; // WM_APP + 6
+
+const ID_EDIT: isize = 3001;
+const ID_SAVE: isize = 3002;
+const ID_SEARCH: isize = 3003;
+const ID_CANCEL: isize = 3004;
+
+struct DictateState {
+    parent_hwnd: isize,
+    edit_hwnd: isize,
+    win_hwnd: isize,
+}
+
+static STATE: OnceLock<Mutex<DictateState>> = OnceLock::new();
+static RESULT_TEXT: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn state_lock() -> &'static Mutex<DictateState> {
+    STATE.get_or_init(|| {
+        Mutex::new(DictateState {
+            parent_hwnd: 0,
+            edit_hwnd: 0,
+            win_hwnd: 0,
+        })
+    })
+}
+
+pub fn take_dictated_text() -> Option<String> {
+    RESULT_TEXT
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()?
+        .take()
+}
+
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn trigger_win_h() {
+    unsafe {
+        let inputs = [
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VK_LWIN,
+                        ..Default::default()
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(b'H' as u16),
+                        ..Default::default()
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(b'H' as u16),
+                        dwFlags: KEYEVENTF_KEYUP,
+                        ..Default::default()
+                    },
+                },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VK_LWIN,
+                        dwFlags: KEYEVENTF_KEYUP,
+                        ..Default::default()
+                    },
+                },
+            },
+        ];
+        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+fn read_edit_text(edit: HWND) -> String {
+    unsafe {
+        let len = GetWindowTextLengthW(edit);
+        if len <= 0 {
+            return String::new();
+        }
+        let mut buf = vec![0u16; (len + 1) as usize];
+        let read = GetWindowTextW(edit, &mut buf);
+        String::from_utf16_lossy(&buf[..read.max(0) as usize]).trim().to_string()
+    }
+}
+
+unsafe extern "system" fn dictate_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_COMMAND => {
+            let id = (wparam.0 & 0xFFFF) as isize;
+            if id == ID_SAVE || id == ID_SEARCH {
+                let (parent_raw, edit_raw) = state_lock()
+                    .lock()
+                    .map(|g| (g.parent_hwnd, g.edit_hwnd))
+                    .unwrap_or((0, 0));
+                let text = read_edit_text(HWND(edit_raw as *mut _));
+                if !text.is_empty() {
+                    if let Ok(mut res) = RESULT_TEXT.get_or_init(|| Mutex::new(None)).lock() {
+                        *res = Some(text);
+                    }
+                    let search_flag = if id == ID_SEARCH { 1usize } else { 0usize };
+                    let _ = PostMessageW(
+                        HWND(parent_raw as *mut _),
+                        WM_DICTATE_RESULT,
+                        WPARAM(search_flag),
+                        LPARAM(0),
+                    );
+                }
+                let _ = DestroyWindow(hwnd);
+                return LRESULT(0);
+            } else if id == ID_CANCEL {
+                let _ = DestroyWindow(hwnd);
+                return LRESULT(0);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_CLOSE => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            if let Ok(mut g) = state_lock().lock() {
+                g.win_hwnd = 0;
+                g.edit_hwnd = 0;
+            }
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
+    unsafe {
+        if let Ok(g) = state_lock().lock() {
+            if g.win_hwnd != 0 {
+                let existing = HWND(g.win_hwnd as *mut _);
+                let _ = SetForegroundWindow(existing);
+                let _ = SetFocus(HWND(g.edit_hwnd as *mut _));
+                drop(g);
+                trigger_win_h();
+                return;
+            }
+        }
+
+        let tr = l10n(lang);
+        let hinst = GetModuleHandleW(None).unwrap();
+        let cls = to_wide_null("MemoVoiceDictateClass");
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(dictate_wnd_proc),
+            hInstance: hinst.into(),
+            hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as *mut _),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+
+        let w = 490;
+        let h = 228;
+        let x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+        let y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+
+        let title = to_wide_null(tr.voice_dictate_title);
+        let Ok(win) = CreateWindowExW(
+            WS_EX_TOPMOST,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR(title.as_ptr()),
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+            x,
+            y,
+            w,
+            h,
+            None,
+            None,
+            hinst,
+            None,
+        ) else {
+            return;
+        };
+
+        let font = CreateFontW(
+            -15,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            PCWSTR(to_wide_null("Segoe UI").as_ptr()),
+        );
+        let def_font = if !font.0.is_null() {
+            font.0 as usize
+        } else {
+            GetStockObject(DEFAULT_GUI_FONT).0 as usize
+        };
+
+        let static_cls = to_wide_null("STATIC");
+        let hint_txt = to_wide_null(tr.voice_dictate_hint);
+        if let Ok(lbl) = CreateWindowExW(
+            Default::default(),
+            PCWSTR(static_cls.as_ptr()),
+            PCWSTR(hint_txt.as_ptr()),
+            WS_CHILD | WS_VISIBLE,
+            14,
+            10,
+            w - 42,
+            34,
+            win,
+            None,
+            hinst,
+            None,
+        ) {
+            let _ = SendMessageW(lbl, WM_SETFONT, WPARAM(def_font), LPARAM(1));
+        }
+
+        let edit_cls = to_wide_null("EDIT");
+        let empty = to_wide_null("");
+        let Ok(edit) = CreateWindowExW(
+            Default::default(),
+            PCWSTR(edit_cls.as_ptr()),
+            PCWSTR(empty.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
+                    (ES_MULTILINE | ES_AUTOVSCROLL) as u32,
+                ),
+            14,
+            48,
+            w - 42,
+            92,
+            win,
+            windows::Win32::UI::WindowsAndMessaging::HMENU(ID_EDIT as *mut _),
+            hinst,
+            None,
+        ) else {
+            let _ = DestroyWindow(win);
+            return;
+        };
+        let _ = SendMessageW(edit, WM_SETFONT, WPARAM(def_font), LPARAM(1));
+
+        let btn_cls = to_wide_null("BUTTON");
+        let b_save = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(to_wide_null(tr.save_enter).as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
+            14,
+            150,
+            116,
+            32,
+            win,
+            windows::Win32::UI::WindowsAndMessaging::HMENU(ID_SAVE as *mut _),
+            hinst,
+            None,
+        );
+        if let Ok(b) = b_save {
+            let _ = SendMessageW(b, WM_SETFONT, WPARAM(def_font), LPARAM(1));
+        }
+
+        let b_search = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(to_wide_null(tr.voice_save_search).as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            138,
+            150,
+            188,
+            32,
+            win,
+            windows::Win32::UI::WindowsAndMessaging::HMENU(ID_SEARCH as *mut _),
+            hinst,
+            None,
+        );
+        if let Ok(b) = b_search {
+            let _ = SendMessageW(b, WM_SETFONT, WPARAM(def_font), LPARAM(1));
+        }
+
+        let b_cancel = CreateWindowExW(
+            Default::default(),
+            PCWSTR(btn_cls.as_ptr()),
+            PCWSTR(to_wide_null(tr.cancel).as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP
+                | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            334,
+            150,
+            122,
+            32,
+            win,
+            windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CANCEL as *mut _),
+            hinst,
+            None,
+        );
+        if let Ok(b) = b_cancel {
+            let _ = SendMessageW(b, WM_SETFONT, WPARAM(def_font), LPARAM(1));
+        }
+
+        if let Ok(mut g) = state_lock().lock() {
+            g.parent_hwnd = parent_hwnd.0 as isize;
+            g.edit_hwnd = edit.0 as isize;
+            g.win_hwnd = win.0 as isize;
+        }
+
+        let _ = ShowWindow(win, SW_SHOW);
+        let _ = SetForegroundWindow(win);
+        let _ = SetFocus(edit);
+        trigger_win_h();
+    }
+}

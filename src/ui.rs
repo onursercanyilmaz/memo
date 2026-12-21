@@ -7,8 +7,10 @@ use crate::config::{
     ThemeMode, WindowPositionMode,
 };
 use crate::db::{
-    has_snippet_variables, now_unix, ClipItem, ClipKind, Database, FilterTab, Folder,
+    has_snippet_variables, is_voice_clip, now_unix, web_search_url, ClipItem, ClipKind, Database,
+    FilterTab, Folder,
 };
+use crate::dictate::open_dictation_window;
 use crate::i18n::l10n;
 use crate::paste::{hide_and_paste, register_global_hotkeys, test_register_hotkey};
 use crate::voice::{
@@ -64,6 +66,7 @@ pub const IDM_CTX_EDIT: usize = 2004;
 pub const IDM_CTX_PIN: usize = 2005;
 pub const IDM_CTX_DELETE: usize = 2006;
 pub const IDM_CTX_CLEAR_FOLDER: usize = 2007;
+pub const IDM_CTX_WEB_SEARCH: usize = 2008;
 pub const IDM_CTX_FOLDER_BASE: usize = 2100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +120,8 @@ enum UiAction {
     CycleVoiceSensitivity,
     DeleteVoiceProfile,
     CycleLanguage,
+    StartVoiceDictation,
+    WebSearchSelected,
 }
 
 struct ThemePalette {
@@ -603,6 +608,48 @@ impl AppState {
         }
     }
 
+    pub fn web_search_selected(&self) {
+        if let Some(item) = self.items.get(self.selected_idx) {
+            let q = item.content_text.trim();
+            if !q.is_empty() && item.kind != ClipKind::Image {
+                open_url_in_browser(&web_search_url(q));
+            }
+        }
+    }
+
+    pub fn save_voice_clip(&mut self, text: String, open_web: bool) {
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        let hash = sha256_text(&format!("voice:{}", trimmed));
+        let clip = crate::db::NewClip {
+            kind: ClipKind::Text,
+            content_text: trimmed.clone(),
+            html_data: None,
+            rtf_data: None,
+            image_path: None,
+            image_width: 0,
+            image_height: 0,
+            file_paths: None,
+            source_app: "🎤 Voice".to_string(),
+            content_hash: hash,
+        };
+        if let Ok(id) = self.db.upsert_clip(clip) {
+            if let FilterTab::Folder(fid) = self.active_tab {
+                let _ = self.db.set_clip_folder(id, Some(fid));
+            }
+            self.selected_idx = 0;
+            self.scroll_offset = 0;
+            self.reload_data();
+            self.status_message = Some(l10n(self.settings.language).msg_voice_saved.into());
+            self.invalidate();
+            if open_web {
+                open_url_in_browser(&web_search_url(&trimmed));
+            }
+        }
+    }
+
     pub fn is_compact(&self) -> bool {
         self.logical_w < 580.0
     }
@@ -993,6 +1040,7 @@ impl AppState {
             let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_COPY, PCWSTR(to_wide_null(tr.ctx_copy).as_ptr()));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_EDIT, PCWSTR(to_wide_null(tr.ctx_edit).as_ptr()));
+            let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_WEB_SEARCH, PCWSTR(to_wide_null(tr.ctx_web_search).as_ptr()));
             let _ = AppendMenuW(menu, MF_STRING, IDM_CTX_PIN, PCWSTR(to_wide_null(tr.ctx_pin).as_ptr()));
 
             if !self.folders.is_empty() {
@@ -1046,6 +1094,7 @@ impl AppState {
             IDM_CTX_PLAIN => self.paste_selected_or_merged(true),
             IDM_CTX_COPY => self.copy_selected_only(),
             IDM_CTX_EDIT => self.start_edit_selected(),
+            IDM_CTX_WEB_SEARCH => self.web_search_selected(),
             IDM_CTX_PIN => self.toggle_pin_selected(),
             IDM_CTX_DELETE => self.delete_selected(),
             IDM_CTX_CLEAR_FOLDER => {
@@ -1279,6 +1328,12 @@ impl AppState {
                     self.settings.language = self.settings.language.next();
                     let _ = self.settings.save();
                     self.invalidate();
+                }
+                UiAction::StartVoiceDictation => {
+                    open_dictation_window(self.hwnd, self.settings.language);
+                }
+                UiAction::WebSearchSelected => {
+                    self.web_search_selected();
                 }
                 UiAction::StartRecordKey(target) => {
                     self.recording_key = Some(target);
@@ -1589,8 +1644,16 @@ impl AppState {
             return false;
         }
 
-        // 5. Search box Ctrl+A / Ctrl+V / Ctrl+E
+        // 5. Search box Ctrl+A / Ctrl+V / Ctrl+E / Ctrl+G (Web) / Ctrl+M (Voice)
         if ctrl && !shift && !alt {
+            if vk == 'G' as u32 {
+                self.web_search_selected();
+                return true;
+            }
+            if vk == 'M' as u32 {
+                open_dictation_window(self.hwnd, self.settings.language);
+                return true;
+            }
             if vk == 'A' as u32 && !self.search_query.is_empty() {
                 self.search_select_all = true;
                 self.invalidate();
@@ -1899,7 +1962,7 @@ impl AppState {
             );
 
             // --- TOP SEARCH BAR ---
-            let search_right_margin = if show_all_top_btns { 184.0 } else { 100.0 };
+            let search_right_margin = if show_all_top_btns { 226.0 } else { 142.0 };
             let search_rect = D2D_RECT_F {
                 left: 16.0,
                 top: 14.0,
@@ -2048,6 +2111,28 @@ impl AppState {
                     action: UiAction::ClearSearch,
                 });
             }
+
+            // Voice Dictation (Speech-to-Text) button
+            let mic_btn_left = if show_all_top_btns { w - 220.0 } else { w - 136.0 };
+            let mic_rect = D2D_RECT_F {
+                left: mic_btn_left,
+                top: 14.0,
+                right: mic_btn_left + 36.0,
+                bottom: 50.0,
+            };
+            Self::draw_pill(
+                &rt,
+                &self.fmt_center,
+                mic_rect,
+                "🎤",
+                &b_surface,
+                &b_border,
+                &b_pin,
+            );
+            hits.push(HitRect {
+                rect: mic_rect,
+                action: UiAction::StartVoiceDictation,
+            });
 
             // Compact / Expand toggle button
             let compact_btn_left = if show_all_top_btns { w - 178.0 } else { w - 94.0 };
@@ -2428,6 +2513,16 @@ impl AppState {
                             &b_border,
                             1.0,
                             None,
+                        );
+                    } else if is_voice_clip(item) {
+                        Self::draw_pill(
+                            &rt,
+                            &self.fmt_center,
+                            badge_r,
+                            tr.badge_voice,
+                            &b_surface,
+                            &b_pin,
+                            &b_pin,
                         );
                     } else {
                         Self::draw_pill(
@@ -3038,6 +3133,29 @@ impl AppState {
                     rect: btn_del,
                     action: UiAction::DeleteSelected,
                 });
+
+                // Web Search button (Ctrl+G) anchored cleanly above Delete button
+                if item.kind != ClipKind::Image && !item.content_text.trim().is_empty() {
+                    let btn_web = D2D_RECT_F {
+                        left: prev_rect.right - 90.0,
+                        top: by - 30.0,
+                        right: prev_rect.right - 12.0,
+                        bottom: by - 6.0,
+                    };
+                    Self::draw_pill(
+                        &rt,
+                        &self.fmt_center,
+                        btn_web,
+                        tr.web_search,
+                        &b_accent_soft,
+                        &b_accent,
+                        &b_accent,
+                    );
+                    hits.push(HitRect {
+                        rect: btn_web,
+                        action: UiAction::WebSearchSelected,
+                    });
+                }
             }
             } // end if !compact
 

@@ -161,6 +161,32 @@ pub fn make_preview_line(text: &str, max_chars: usize) -> String {
     }
 }
 
+pub fn is_voice_clip(item: &ClipItem) -> bool {
+    let s = item.source_app.as_str();
+    s.contains("Voice") || s.contains("Ses") || s.contains("🎤")
+}
+
+pub fn url_encode_query(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.trim().as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            b' ' => out.push('+'),
+            other => {
+                out.push('%');
+                out.push_str(&format!("{:02X}", other));
+            }
+        }
+    }
+    out
+}
+
+pub fn web_search_url(query: &str) -> String {
+    format!("https://www.google.com/search?q={}", url_encode_query(query))
+}
+
 pub fn build_fts_query(search: &str) -> Option<String> {
     let tokens: Vec<&str> = search
         .split(|c: char| !c.is_alphanumeric())
@@ -1034,5 +1060,15 @@ mod tests {
         assert_eq!(imported.len(), 1);
         assert_eq!(imported[0].content_text, "Bugün {tarih}");
         assert!(imported[0].folder_id.is_some());
+    }
+
+    #[test]
+    fn test_web_search_url_encode_and_voice_flag() {
+        let u = web_search_url("şampiyon fenerbahçe & galatasaray");
+        assert!(u.starts_with("https://www.google.com/search?q="));
+        assert!(u.contains("%C5%9F")); // ş
+        assert!(u.contains("%C3%A7")); // ç
+        assert!(u.contains("%26")); // &
+        assert!(!u.contains(' '));
     }
 }

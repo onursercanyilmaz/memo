@@ -86,6 +86,13 @@ pub struct L10n {
     pub msg_backup_ok: &'static str,
     pub msg_backup_err: &'static str,
     pub msg_import_none: &'static str,
+    pub web_search: &'static str,
+    pub ctx_web_search: &'static str,
+    pub voice_dictate_title: &'static str,
+    pub voice_dictate_hint: &'static str,
+    pub voice_save_search: &'static str,
+    pub msg_voice_saved: &'static str,
+    pub badge_voice: &'static str,
 }
 
 const EN: L10n = L10n {
@@ -174,6 +181,13 @@ const EN: L10n = L10n {
     msg_backup_ok: "Backup exported to Documents/Desktop.",
     msg_backup_err: "Backup failed.",
     msg_import_none: "No backup file found.",
+    web_search: "🔍 Web",
+    ctx_web_search: "Search on Web (Ctrl+G)",
+    voice_dictate_title: "🎤 Voice Note (Memo)",
+    voice_dictate_hint: "Windows Voice Typing (Win+H) started. Speak clearly, then Save or Search Web.",
+    voice_save_search: "🔍 Save & Search Web",
+    msg_voice_saved: "🎤 Voice note saved.",
+    badge_voice: "🎤 MIC",
 };
 
 const TR: L10n = L10n {
@@ -262,6 +276,13 @@ const TR: L10n = L10n {
     msg_backup_ok: "Yedek dışa aktarıldı.",
     msg_backup_err: "Yedekleme başarısız.",
     msg_import_none: "Yedek dosyası bulunamadı.",
+    web_search: "🔍 Web",
+    ctx_web_search: "Web'de Ara (Ctrl+G)",
+    voice_dictate_title: "🎤 Sesli Not (Memo)",
+    voice_dictate_hint: "Windows Sesle Yazma (Win+H) başlatıldı. Konuşun, sonra Kaydet veya Web'de Ara'ya basın.",
+    voice_save_search: "🔍 Kaydet & Web'de Ara",
+    msg_voice_saved: "🎤 Sesli not kaydedildi.",
+    badge_voice: "🎤 SES",
 };
 
 const DE: L10n = L10n {
@@ -350,6 +371,13 @@ const DE: L10n = L10n {
     msg_backup_ok: "Backup exportiert.",
     msg_backup_err: "Backup fehlgeschlagen.",
     msg_import_none: "Keine Backup-Datei gefunden.",
+    web_search: "🔍 Web",
+    ctx_web_search: "Im Web suchen (Strg+G)",
+    voice_dictate_title: "🎤 Sprachnotiz (Memo)",
+    voice_dictate_hint: "Windows-Spracheingabe (Win+H) gestartet. Sprechen, dann Speichern oder Web-Suche.",
+    voice_save_search: "🔍 Speichern & Web",
+    msg_voice_saved: "🎤 Sprachnotiz gespeichert.",
+    badge_voice: "🎤 MIC",
 };
 
 const FR: L10n = L10n {
@@ -438,6 +466,13 @@ const FR: L10n = L10n {
     msg_backup_ok: "Sauvegarde exportée.",
     msg_backup_err: "Échec de la sauvegarde.",
     msg_import_none: "Aucune sauvegarde trouvée.",
+    web_search: "🔍 Web",
+    ctx_web_search: "Rechercher sur le Web (Ctrl+G)",
+    voice_dictate_title: "🎤 Note vocale (Memo)",
+    voice_dictate_hint: "Dictée Windows (Win+H) lancée. Parlez puis Enregistrer ou Rechercher.",
+    voice_save_search: "🔍 Enreg. & Web",
+    msg_voice_saved: "🎤 Note vocale enregistrée.",
+    badge_voice: "🎤 MIC",
 };
 
 const AR: L10n = L10n {
@@ -526,6 +561,13 @@ const AR: L10n = L10n {
     msg_backup_ok: "تم تصدير النسخة الاحتياطية.",
     msg_backup_err: "فشل النسخ الاحتياطي.",
     msg_import_none: "لم يتم العثور على ملف نسخة احتياطية.",
+    web_search: "🔍 ويب",
+    ctx_web_search: "بحث على الويب (Ctrl+G)",
+    voice_dictate_title: "🎤 ملاحظة صوتية (Memo)",
+    voice_dictate_hint: "تم تشغيل الكتابة بالصوت (Win+H). تحدث ثم اضغط حفظ أو بحث على الويب.",
+    voice_save_search: "🔍 حفظ وبحث ويب",
+    msg_voice_saved: "🎤 تم حفظ الملاحظة الصوتية.",
+    badge_voice: "🎤 صوت",
 };
 
 pub fn l10n(lang: UiLanguage) -> &'static L10n {

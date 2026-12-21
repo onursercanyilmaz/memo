@@ -4,6 +4,8 @@
 mod clipboard;
 mod config;
 mod db;
+#[cfg(target_os = "windows")]
+mod dictate;
 mod i18n;
 #[cfg(target_os = "windows")]
 mod paste;
@@ -31,6 +33,7 @@ mod win_app {
     use crate::tray::{
         TrayIcon, IDM_CLEAR, IDM_EXIT, IDM_OPEN, IDM_PAUSE, IDM_SETTINGS, WM_TRAYICON,
     };
+    use crate::dictate::{take_dictated_text, WM_DICTATE_RESULT};
     use crate::ui::{AppState, WIN_HEIGHT, WIN_WIDTH};
     use crate::voice::{
         has_voice_profile, start_voice_listener, stop_voice_listener, WM_VOICE_ENROLL_PROGRESS,
@@ -260,6 +263,19 @@ unsafe extern "system" fn wnd_proc(
                 CLIP_TX.with(|c| {
                     if let Some(ref tx) = *c.borrow() {
                         let _ = tx.send(payload);
+                    }
+                });
+            }
+            LRESULT(0)
+        }
+        WM_DICTATE_RESULT => {
+            if let Some(text) = take_dictated_text() {
+                let open_web = wparam.0 == 1;
+                APP.with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        if let Some(ref mut app) = *guard {
+                            app.save_voice_clip(text, open_web);
+                        }
                     }
                 });
             }

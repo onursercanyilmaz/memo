@@ -2,7 +2,8 @@ use crate::config::{
     apply_autostart, db_path, images_dir, HotkeyBinding, Settings, ThemeMode, UiLanguage,
 };
 use crate::db::{
-    expand_snippet_variables, now_unix, ClipItem, ClipKind, Database, FilterTab, Folder,
+    expand_snippet_variables, now_unix, web_search_url, ClipItem, ClipKind, Database, FilterTab,
+    Folder,
 };
 use crate::i18n::l10n;
 use crate::unix_clipboard::{sha256_hex, start_clipboard_worker, ClipboardCmd, ClipboardEvent};
@@ -2261,6 +2262,12 @@ impl eframe::App for UnixMemoApp {
                             && ui.button(tr(is_tr, "🌐 Open", "🌐 Aç")).clicked()
                         {
                             open_url(item.content_text.trim());
+                        }
+                        if item.kind != ClipKind::Image
+                            && !item.content_text.trim().is_empty()
+                            && ui.button(l10n(self.settings.language).web_search).clicked()
+                        {
+                            open_url(&web_search_url(&item.content_text));
                         }
                         if item.kind != ClipKind::Image
                             && item.kind != ClipKind::Files
