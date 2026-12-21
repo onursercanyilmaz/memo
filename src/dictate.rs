@@ -3,6 +3,7 @@ use crate::i18n::l10n;
 use std::sync::{Mutex, OnceLock};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::{CreateFontW, GetStockObject, COLOR_WINDOW, DEFAULT_GUI_FONT, HBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -11,11 +12,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowTextLengthW,
-    GetWindowTextW, KillTimer, PostMessageW, RegisterClassExW, SendMessageW, SetForegroundWindow,
-    SetTimer, ShowWindow, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, ES_AUTOVSCROLL, ES_MULTILINE,
-    SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SETFONT, WM_TIMER,
-    WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU,
-    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    GetWindowTextW, KillTimer, LoadIconW, PostMessageW, RegisterClassExW, SendMessageW,
+    SetForegroundWindow, SetTimer, ShowWindow, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, ES_AUTOVSCROLL,
+    ES_MULTILINE, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SETFONT,
+    WM_TIMER, WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPED,
+    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 pub const WM_DICTATE_RESULT: u32 = 0x8000 + 6; // WM_APP + 6
@@ -245,11 +246,14 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
 
         let tr = l10n(lang);
         let hinst = GetModuleHandleW(None).unwrap();
+        let hicon = LoadIconW(hinst, PCWSTR(1usize as *const u16)).unwrap_or_default();
         let cls = to_wide_null("MemoVoiceDictateClass");
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(dictate_wnd_proc),
             hInstance: hinst.into(),
+            hIcon: hicon,
+            hIconSm: hicon,
             hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as *mut _),
             lpszClassName: PCWSTR(cls.as_ptr()),
             ..Default::default()
@@ -257,7 +261,7 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
         RegisterClassExW(&wc);
 
         let w = 490;
-        let h = 228;
+        let h = 236;
         let x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
         let y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
 
@@ -278,6 +282,14 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
         ) else {
             return;
         };
+
+        let dark_val: i32 = 1;
+        let _ = DwmSetWindowAttribute(
+            win,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark_val as *const _ as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
 
         let font = CreateFontW(
             -15,
@@ -311,7 +323,7 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
             14,
             10,
             w - 42,
-            34,
+            40,
             win,
             None,
             hinst,
@@ -335,7 +347,7 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
                     (ES_MULTILINE | ES_AUTOVSCROLL) as u32,
                 ),
             14,
-            48,
+            54,
             w - 42,
             92,
             win,
@@ -358,7 +370,7 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
                 | WS_TABSTOP
                 | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
             14,
-            150,
+            156,
             116,
             32,
             win,
@@ -370,16 +382,17 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
             let _ = SendMessageW(b, WM_SETFONT, WPARAM(def_font), LPARAM(1));
         }
 
+        let search_btn_lbl = tr.voice_save_search.replace('&', "&&");
         let b_search = CreateWindowExW(
             Default::default(),
             PCWSTR(btn_cls.as_ptr()),
-            PCWSTR(to_wide_null(tr.voice_save_search).as_ptr()),
+            PCWSTR(to_wide_null(&search_btn_lbl).as_ptr()),
             WS_CHILD
                 | WS_VISIBLE
                 | WS_TABSTOP
                 | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
             138,
-            150,
+            156,
             188,
             32,
             win,
@@ -400,7 +413,7 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
                 | WS_TABSTOP
                 | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
             334,
-            150,
+            156,
             122,
             32,
             win,
