@@ -33,7 +33,7 @@ mod win_app {
     use crate::tray::{
         TrayIcon, IDM_CLEAR, IDM_EXIT, IDM_OPEN, IDM_PAUSE, IDM_SETTINGS, WM_TRAYICON,
     };
-    use crate::dictate::{take_dictated_text, WM_DICTATE_RESULT};
+    use crate::dictate::{open_dictation_window, take_dictated_text, WM_DICTATE_OPEN, WM_DICTATE_RESULT};
     use crate::ui::{AppState, WIN_HEIGHT, WIN_WIDTH};
     use crate::voice::{
         has_voice_profile, start_voice_listener, stop_voice_listener, WM_VOICE_ENROLL_PROGRESS,
@@ -266,6 +266,16 @@ unsafe extern "system" fn wnd_proc(
                     }
                 });
             }
+            LRESULT(0)
+        }
+        WM_DICTATE_OPEN => {
+            let lang = APP.with(|cell| {
+                cell.try_borrow()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|a| a.settings.language))
+                    .unwrap_or_default()
+            });
+            open_dictation_window(hwnd, lang);
             LRESULT(0)
         }
         WM_DICTATE_RESULT => {

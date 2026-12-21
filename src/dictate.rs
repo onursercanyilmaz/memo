@@ -3,31 +3,39 @@ use crate::i18n::l10n;
 use std::sync::{Mutex, OnceLock};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateFontW, GetStockObject, DEFAULT_GUI_FONT, HBRUSH, COLOR_WINDOW};
+use windows::Win32::Graphics::Gdi::{CreateFontW, GetStockObject, COLOR_WINDOW, DEFAULT_GUI_FONT, HBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, SetFocus, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_LWIN,
+    SendInput, SetFocus, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    VK_LWIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, GetWindowTextLengthW,
-    GetWindowTextW, PostMessageW, RegisterClassExW, SendMessageW, SetForegroundWindow,
-    ShowWindow, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, ES_AUTOVSCROLL, ES_MULTILINE, SM_CXSCREEN,
-    SM_CYSCREEN, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SETFONT, WNDCLASSEXW, WS_BORDER,
-    WS_CAPTION, WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
-    WS_VSCROLL,
+    GetWindowTextW, KillTimer, PostMessageW, RegisterClassExW, SendMessageW, SetForegroundWindow,
+    SetTimer, ShowWindow, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, ES_AUTOVSCROLL, ES_MULTILINE,
+    SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_SETFONT, WM_TIMER,
+    WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU,
+    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 pub const WM_DICTATE_RESULT: u32 = 0x8000 + 6; // WM_APP + 6
+pub const WM_DICTATE_OPEN: u32 = 0x8000 + 7; // WM_APP + 7
 
 const ID_EDIT: isize = 3001;
 const ID_SAVE: isize = 3002;
 const ID_SEARCH: isize = 3003;
 const ID_CANCEL: isize = 3004;
 
+const TIMER_START_WIN_H: usize = 1;
+const TIMER_AUTOSAVE: usize = 2;
+const AUTOSAVE_IDLE_TICKS: u32 = 6; // 6 * 350ms = ~2.1s after user stops speaking
+
 struct DictateState {
     parent_hwnd: isize,
     edit_hwnd: isize,
     win_hwnd: isize,
+    last_text: String,
+    idle_ticks: u32,
 }
 
 static STATE: OnceLock<Mutex<DictateState>> = OnceLock::new();
@@ -39,6 +47,8 @@ fn state_lock() -> &'static Mutex<DictateState> {
             parent_hwnd: 0,
             edit_hwnd: 0,
             win_hwnd: 0,
+            last_text: String::new(),
+            idle_ticks: 0,
         })
     })
 }
@@ -55,7 +65,6 @@ fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-#[allow(dead_code)]
 fn trigger_win_h() {
     unsafe {
         let inputs = [
@@ -72,7 +81,7 @@ fn trigger_win_h() {
                 r#type: INPUT_KEYBOARD,
                 Anonymous: INPUT_0 {
                     ki: KEYBDINPUT {
-                        wVk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(b'H' as u16),
+                        wVk: VIRTUAL_KEY(b'H' as u16),
                         ..Default::default()
                     },
                 },
@@ -81,7 +90,7 @@ fn trigger_win_h() {
                 r#type: INPUT_KEYBOARD,
                 Anonymous: INPUT_0 {
                     ki: KEYBDINPUT {
-                        wVk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(b'H' as u16),
+                        wVk: VIRTUAL_KEY(b'H' as u16),
                         dwFlags: KEYEVENTF_KEYUP,
                         ..Default::default()
                     },
@@ -110,8 +119,33 @@ fn read_edit_text(edit: HWND) -> String {
         }
         let mut buf = vec![0u16; (len + 1) as usize];
         let read = GetWindowTextW(edit, &mut buf);
-        String::from_utf16_lossy(&buf[..read.max(0) as usize]).trim().to_string()
+        String::from_utf16_lossy(&buf[..read.max(0) as usize])
+            .trim()
+            .to_string()
     }
+}
+
+unsafe fn commit_and_close(hwnd: HWND, open_web: bool) {
+    let (parent_raw, edit_raw) = state_lock()
+        .lock()
+        .map(|g| (g.parent_hwnd, g.edit_hwnd))
+        .unwrap_or((0, 0));
+    let text = read_edit_text(HWND(edit_raw as *mut _));
+    if !text.is_empty() {
+        if let Ok(mut res) = RESULT_TEXT.get_or_init(|| Mutex::new(None)).lock() {
+            *res = Some(text);
+        }
+        let search_flag = if open_web { 1usize } else { 0usize };
+        let _ = PostMessageW(
+            HWND(parent_raw as *mut _),
+            WM_DICTATE_RESULT,
+            WPARAM(search_flag),
+            LPARAM(0),
+        );
+    }
+    let _ = KillTimer(hwnd, TIMER_START_WIN_H);
+    let _ = KillTimer(hwnd, TIMER_AUTOSAVE);
+    let _ = DestroyWindow(hwnd);
 }
 
 unsafe extern "system" fn dictate_wnd_proc(
@@ -121,35 +155,64 @@ unsafe extern "system" fn dictate_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_TIMER => {
+            if wparam.0 == TIMER_START_WIN_H {
+                let _ = KillTimer(hwnd, TIMER_START_WIN_H);
+                let edit_raw = state_lock().lock().map(|g| g.edit_hwnd).unwrap_or(0);
+                if edit_raw != 0 {
+                    let _ = SetFocus(HWND(edit_raw as *mut _));
+                    trigger_win_h();
+                }
+            } else if wparam.0 == TIMER_AUTOSAVE {
+                let (edit_raw, should_commit) = {
+                    let mut g = match state_lock().lock() {
+                        Ok(g) => g,
+                        Err(_) => return LRESULT(0),
+                    };
+                    let raw = g.edit_hwnd;
+                    if raw == 0 {
+                        (0, false)
+                    } else {
+                        let cur = read_edit_text(HWND(raw as *mut _));
+                        if cur.is_empty() {
+                            g.last_text.clear();
+                            g.idle_ticks = 0;
+                            (raw, false)
+                        } else if cur != g.last_text {
+                            g.last_text = cur;
+                            g.idle_ticks = 0;
+                            (raw, false)
+                        } else {
+                            g.idle_ticks += 1;
+                            (raw, g.idle_ticks >= AUTOSAVE_IDLE_TICKS)
+                        }
+                    }
+                };
+                if edit_raw != 0 && should_commit {
+                    commit_and_close(hwnd, false);
+                }
+            }
+            LRESULT(0)
+        }
         WM_COMMAND => {
             let id = (wparam.0 & 0xFFFF) as isize;
-            if id == ID_SAVE || id == ID_SEARCH {
-                let (parent_raw, edit_raw) = state_lock()
-                    .lock()
-                    .map(|g| (g.parent_hwnd, g.edit_hwnd))
-                    .unwrap_or((0, 0));
-                let text = read_edit_text(HWND(edit_raw as *mut _));
-                if !text.is_empty() {
-                    if let Ok(mut res) = RESULT_TEXT.get_or_init(|| Mutex::new(None)).lock() {
-                        *res = Some(text);
-                    }
-                    let search_flag = if id == ID_SEARCH { 1usize } else { 0usize };
-                    let _ = PostMessageW(
-                        HWND(parent_raw as *mut _),
-                        WM_DICTATE_RESULT,
-                        WPARAM(search_flag),
-                        LPARAM(0),
-                    );
-                }
-                let _ = DestroyWindow(hwnd);
+            if id == ID_SAVE {
+                commit_and_close(hwnd, false);
+                return LRESULT(0);
+            } else if id == ID_SEARCH {
+                commit_and_close(hwnd, true);
                 return LRESULT(0);
             } else if id == ID_CANCEL {
+                let _ = KillTimer(hwnd, TIMER_START_WIN_H);
+                let _ = KillTimer(hwnd, TIMER_AUTOSAVE);
                 let _ = DestroyWindow(hwnd);
                 return LRESULT(0);
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_CLOSE => {
+            let _ = KillTimer(hwnd, TIMER_START_WIN_H);
+            let _ = KillTimer(hwnd, TIMER_AUTOSAVE);
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }
@@ -157,6 +220,8 @@ unsafe extern "system" fn dictate_wnd_proc(
             if let Ok(mut g) = state_lock().lock() {
                 g.win_hwnd = 0;
                 g.edit_hwnd = 0;
+                g.last_text.clear();
+                g.idle_ticks = 0;
             }
             LRESULT(0)
         }
@@ -169,8 +234,11 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
         if let Ok(g) = state_lock().lock() {
             if g.win_hwnd != 0 {
                 let existing = HWND(g.win_hwnd as *mut _);
+                let edit = HWND(g.edit_hwnd as *mut _);
+                drop(g);
                 let _ = SetForegroundWindow(existing);
-                let _ = SetFocus(HWND(g.edit_hwnd as *mut _));
+                let _ = SetFocus(edit);
+                let _ = SetTimer(existing, TIMER_START_WIN_H, 200, None);
                 return;
             }
         }
@@ -198,7 +266,7 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
             WS_EX_TOPMOST,
             PCWSTR(cls.as_ptr()),
             PCWSTR(title.as_ptr()),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
             x,
             y,
             w,
@@ -258,7 +326,11 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
             Default::default(),
             PCWSTR(edit_cls.as_ptr()),
             PCWSTR(empty.as_ptr()),
-            WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | WS_TABSTOP
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_BORDER
+                | WS_VSCROLL
+                | WS_TABSTOP
                 | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
                     (ES_MULTILINE | ES_AUTOVSCROLL) as u32,
                 ),
@@ -281,7 +353,9 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
             Default::default(),
             PCWSTR(btn_cls.as_ptr()),
             PCWSTR(to_wide_null(tr.save_enter).as_ptr()),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
                 | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
             14,
             150,
@@ -300,7 +374,9 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
             Default::default(),
             PCWSTR(btn_cls.as_ptr()),
             PCWSTR(to_wide_null(tr.voice_save_search).as_ptr()),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
                 | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
             138,
             150,
@@ -319,7 +395,9 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
             Default::default(),
             PCWSTR(btn_cls.as_ptr()),
             PCWSTR(to_wide_null(tr.cancel).as_ptr()),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP
+            WS_CHILD
+                | WS_VISIBLE
+                | WS_TABSTOP
                 | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
             334,
             150,
@@ -338,10 +416,15 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
             g.parent_hwnd = parent_hwnd.0 as isize;
             g.edit_hwnd = edit.0 as isize;
             g.win_hwnd = win.0 as isize;
+            g.last_text.clear();
+            g.idle_ticks = 0;
         }
 
         let _ = ShowWindow(win, SW_SHOW);
         let _ = SetForegroundWindow(win);
         let _ = SetFocus(edit);
+        // Trigger Win+H cleanly after 250ms so focus settles, and auto-save 2.1s after speech stops.
+        let _ = SetTimer(win, TIMER_START_WIN_H, 250, None);
+        let _ = SetTimer(win, TIMER_AUTOSAVE, 350, None);
     }
 }

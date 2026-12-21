@@ -10,7 +10,7 @@ use crate::db::{
     has_snippet_variables, is_voice_clip, now_unix, web_search_url, ClipItem, ClipKind, Database,
     FilterTab, Folder,
 };
-use crate::dictate::open_dictation_window;
+use crate::dictate::WM_DICTATE_OPEN;
 use crate::i18n::l10n;
 use crate::paste::{hide_and_paste, register_global_hotkeys, test_register_hotkey};
 use crate::voice::{
@@ -1330,7 +1330,14 @@ impl AppState {
                     self.invalidate();
                 }
                 UiAction::StartVoiceDictation => {
-                    open_dictation_window(self.hwnd, self.settings.language);
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                            self.hwnd,
+                            WM_DICTATE_OPEN,
+                            windows::Win32::Foundation::WPARAM(0),
+                            windows::Win32::Foundation::LPARAM(0),
+                        );
+                    }
                 }
                 UiAction::WebSearchSelected => {
                     self.web_search_selected();
@@ -1651,7 +1658,14 @@ impl AppState {
                 return true;
             }
             if vk == 'M' as u32 {
-                open_dictation_window(self.hwnd, self.settings.language);
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        self.hwnd,
+                        WM_DICTATE_OPEN,
+                        windows::Win32::Foundation::WPARAM(0),
+                        windows::Win32::Foundation::LPARAM(0),
+                    );
+                }
                 return true;
             }
             if vk == 'A' as u32 && !self.search_query.is_empty() {
