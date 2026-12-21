@@ -268,6 +268,26 @@ unsafe extern "system" fn wnd_proc(
             }
             LRESULT(0)
         }
+        0x0133 /* WM_CTLCOLOREDIT */ => {
+            use windows::Win32::Graphics::Gdi::{CreateSolidBrush, SetBkColor, SetTextColor, HDC};
+            use windows::Win32::Foundation::COLORREF;
+            let hdc = HDC(wparam.0 as *mut _);
+            let is_dark = APP.with(|cell| {
+                cell.try_borrow()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|a| a.settings.theme.is_dark()))
+                    .unwrap_or(true)
+            });
+            let (bg, fg) = if is_dark {
+                (0x0029201du32, 0x00f9f3f0u32) // BGR for #1d2029 / #f0f3f9
+            } else {
+                (0x00ffffffu32, 0x00241a16u32)
+            };
+            SetTextColor(hdc, COLORREF(fg));
+            SetBkColor(hdc, COLORREF(bg));
+            let brush = CreateSolidBrush(COLORREF(bg));
+            LRESULT(brush.0 as isize)
+        }
         WM_TIMER => {
             if wparam.0 == 42 {
                 APP.with(|cell| {

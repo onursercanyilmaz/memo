@@ -288,6 +288,8 @@ pub struct AppState {
     pub dictating: bool,
     pub dictate_buf: String,
     pub dictate_last_char: Option<std::time::Instant>,
+    pub dictate_edit_hwnd: isize,
+    pub dictate_idle_ticks: u32,
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -471,6 +473,8 @@ impl AppState {
             dictating: false,
             dictate_buf: String::new(),
             dictate_last_char: None,
+            dictate_edit_hwnd: 0,
+            dictate_idle_ticks: 0,
         };
         state.apply_dwm_style();
         state.reload_data();
@@ -621,6 +625,7 @@ impl AppState {
             self.dictating = true;
             self.dictate_buf.clear();
             self.dictate_last_char = None;
+            self.dictate_idle_ticks = 0;
             self.creating_folder = false;
             self.editing_clip_id = None;
             self.status_message = Some(match self.settings.language {
@@ -630,6 +635,53 @@ impl AppState {
                 _ => "🎤 Listening... Speak now (auto-saves after pause, Esc: Cancel)".into(),
             });
             unsafe {
+                use windows::Win32::Graphics::Gdi::{CreateFontW, GetStockObject, DEFAULT_GUI_FONT};
+                use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+                use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    CreateWindowExW, SendMessageW, ES_AUTOHSCROLL, HMENU, WINDOW_STYLE,
+                    WM_SETFONT, WS_CHILD, WS_VISIBLE,
+                };
+                let dpi = GetDpiForWindow(self.hwnd).max(96) as f32;
+                let scale = dpi / 96.0;
+                let show_all = self.logical_w >= 430.0;
+                let right_margin = if show_all { 226.0 } else { 142.0 };
+                let ex = (44.0 * scale).round() as i32;
+                let ey = (22.0 * scale).round() as i32;
+                let ew = ((self.logical_w - right_margin - 40.0).max(90.0) * scale).round() as i32;
+                let eh = (22.0 * scale).round() as i32;
+
+                let hinst = GetModuleHandleW(None).unwrap();
+                let cls = to_wide_null("EDIT");
+                let empty = to_wide_null("");
+                if let Ok(edit) = CreateWindowExW(
+                    Default::default(),
+                    PCWSTR(cls.as_ptr()),
+                    PCWSTR(empty.as_ptr()),
+                    WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                    ex,
+                    ey,
+                    ew,
+                    eh,
+                    self.hwnd,
+                    HMENU(3099isize as *mut _),
+                    hinst,
+                    None,
+                ) {
+                    let fh = -((14.0 * scale).round() as i32);
+                    let font = CreateFontW(
+                        fh, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 0, 0,
+                        PCWSTR(to_wide_null("Segoe UI").as_ptr()),
+                    );
+                    let f_ptr = if !font.0.is_null() {
+                        font.0 as usize
+                    } else {
+                        GetStockObject(DEFAULT_GUI_FONT).0 as usize
+                    };
+                    let _ = SendMessageW(edit, WM_SETFONT, windows::Win32::Foundation::WPARAM(f_ptr), windows::Win32::Foundation::LPARAM(1));
+                    let _ = SetFocus(edit);
+                    self.dictate_edit_hwnd = edit.0 as isize;
+                }
                 let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(self.hwnd, 42, 350, None);
                 let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(self.hwnd, 43, 180, None);
             }
@@ -638,10 +690,32 @@ impl AppState {
     }
 
     pub fn finish_dictation(&mut self) {
-        let text = self.dictate_buf.trim().to_string();
+        let mut text = self.dictate_buf.trim().to_string();
+        if self.dictate_edit_hwnd != 0 {
+            unsafe {
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    DestroyWindow, GetWindowTextLengthW, GetWindowTextW,
+                };
+                let edit = HWND(self.dictate_edit_hwnd as *mut _);
+                let len = GetWindowTextLengthW(edit);
+                if len > 0 {
+                    let mut buf = vec![0u16; (len + 1) as usize];
+                    let read = GetWindowTextW(edit, &mut buf);
+                    let edit_txt = String::from_utf16_lossy(&buf[..read.max(0) as usize])
+                        .trim()
+                        .to_string();
+                    if !edit_txt.is_empty() {
+                        text = edit_txt;
+                    }
+                }
+                let _ = DestroyWindow(edit);
+            }
+            self.dictate_edit_hwnd = 0;
+        }
         self.dictating = false;
         self.dictate_buf.clear();
         self.dictate_last_char = None;
+        self.dictate_idle_ticks = 0;
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(self.hwnd, 42);
             let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(self.hwnd, 43);
@@ -655,6 +729,35 @@ impl AppState {
 
     pub fn check_dictation_autosave(&mut self) {
         if !self.dictating {
+            return;
+        }
+        if self.dictate_edit_hwnd != 0 {
+            unsafe {
+                use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextLengthW, GetWindowTextW};
+                let edit = HWND(self.dictate_edit_hwnd as *mut _);
+                let len = GetWindowTextLengthW(edit);
+                let cur = if len > 0 {
+                    let mut buf = vec![0u16; (len + 1) as usize];
+                    let read = GetWindowTextW(edit, &mut buf);
+                    String::from_utf16_lossy(&buf[..read.max(0) as usize])
+                        .trim()
+                        .to_string()
+                } else {
+                    String::new()
+                };
+                if cur.is_empty() {
+                    self.dictate_buf.clear();
+                    self.dictate_idle_ticks = 0;
+                } else if cur != self.dictate_buf {
+                    self.dictate_buf = cur;
+                    self.dictate_idle_ticks = 0;
+                } else {
+                    self.dictate_idle_ticks += 1;
+                    if self.dictate_idle_ticks >= 5 {
+                        self.finish_dictation();
+                    }
+                }
+            }
             return;
         }
         if let Some(last) = self.dictate_last_char {
@@ -1706,9 +1809,18 @@ impl AppState {
         if self.dictating {
             match vk {
                 0x1B => {
+                    if self.dictate_edit_hwnd != 0 {
+                        unsafe {
+                            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(HWND(
+                                self.dictate_edit_hwnd as *mut _,
+                            ));
+                        }
+                        self.dictate_edit_hwnd = 0;
+                    }
                     self.dictating = false;
                     self.dictate_buf.clear();
                     self.dictate_last_char = None;
+                    self.dictate_idle_ticks = 0;
                     unsafe {
                         let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(self.hwnd, 42);
                         let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(self.hwnd, 43);
@@ -2082,7 +2194,7 @@ impl AppState {
             );
 
             let search_label = if self.dictating {
-                format!("🎤 {}|", self.dictate_buf)
+                "🎤".to_string()
             } else if self.creating_folder {
                 format!("{} {}|", tr.new_folder_prompt, self.new_folder_name)
             } else if self.search_query.is_empty() {
@@ -2574,18 +2686,25 @@ impl AppState {
                     );
 
                     // Badge (or color swatch if hex color)
+                    let badge_w = if is_voice_clip(item) {
+                        if compact { 58.0 } else { 66.0 }
+                    } else if compact {
+                        36.0
+                    } else {
+                        42.0
+                    };
                     let badge_r = if compact {
                         D2D_RECT_F {
                             left: card_rect.left + 8.0,
                             top: card_rect.top + 7.0,
-                            right: card_rect.left + 44.0,
+                            right: card_rect.left + 8.0 + badge_w,
                             bottom: card_rect.bottom - 7.0,
                         }
                     } else {
                         D2D_RECT_F {
                             left: card_rect.left + 10.0,
                             top: card_rect.top + 10.0,
-                            right: card_rect.left + 52.0,
+                            right: card_rect.left + 10.0 + badge_w,
                             bottom: card_rect.top + 28.0,
                         }
                     };
