@@ -544,11 +544,12 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let handled = APP.with(|cell| {
-                if let Some(ref mut app) = *cell.borrow_mut() {
-                    app.on_key_down(wparam.0 as u32)
-                } else {
-                    false
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(ref mut app) = *guard {
+                        return app.on_key_down(wparam.0 as u32);
+                    }
                 }
+                false
             });
             if handled {
                 LRESULT(0)
@@ -559,8 +560,10 @@ unsafe extern "system" fn wnd_proc(
         WM_CHAR => {
             if let Some(ch) = char::from_u32(wparam.0 as u32) {
                 APP.with(|cell| {
-                    if let Some(ref mut app) = *cell.borrow_mut() {
-                        app.on_char(ch);
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        if let Some(ref mut app) = *guard {
+                            app.on_char(ch);
+                        }
                     }
                 });
             }
@@ -593,8 +596,10 @@ unsafe extern "system" fn wnd_proc(
                 DRAG_CANDIDATE.with(|dc| *dc.borrow_mut() = None);
             }
             APP.with(|cell| {
-                if let Some(ref mut app) = *cell.borrow_mut() {
-                    app.on_mouse_move(x, y);
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(ref mut app) = *guard {
+                        app.on_mouse_move(x, y);
+                    }
                 }
             });
             LRESULT(0)
@@ -670,8 +675,10 @@ unsafe extern "system" fn wnd_proc(
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
             APP.with(|cell| {
-                if let Some(ref mut app) = *cell.borrow_mut() {
-                    app.on_mouse_wheel(delta);
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(ref mut app) = *guard {
+                        app.on_mouse_wheel(delta);
+                    }
                 }
             });
             LRESULT(0)

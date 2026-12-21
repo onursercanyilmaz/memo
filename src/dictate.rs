@@ -55,6 +55,7 @@ fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+#[allow(dead_code)]
 fn trigger_win_h() {
     unsafe {
         let inputs = [
@@ -170,8 +171,6 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
                 let existing = HWND(g.win_hwnd as *mut _);
                 let _ = SetForegroundWindow(existing);
                 let _ = SetFocus(HWND(g.edit_hwnd as *mut _));
-                drop(g);
-                trigger_win_h();
                 return;
             }
         }
@@ -344,6 +343,5 @@ pub fn open_dictation_window(parent_hwnd: HWND, lang: UiLanguage) {
         let _ = ShowWindow(win, SW_SHOW);
         let _ = SetForegroundWindow(win);
         let _ = SetFocus(edit);
-        trigger_win_h();
     }
 }
