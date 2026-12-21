@@ -68,7 +68,7 @@ mod win_app {
         WM_CLIPBOARDUPDATE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES,
         WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK,
         WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-        WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSEXW, WS_EX_APPWINDOW,
+        WM_PAINT, WM_RBUTTONUP, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW,
         WS_EX_TOPMOST, WS_POPUP,
     };
 
@@ -265,6 +265,43 @@ unsafe extern "system" fn wnd_proc(
                         let _ = tx.send(payload);
                     }
                 });
+            }
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            if wparam.0 == 42 {
+                APP.with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        if let Some(ref mut app) = *guard {
+                            app.check_dictation_autosave();
+                        }
+                    }
+                });
+            } else if wparam.0 == 43 {
+                let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(hwnd, 43);
+                use windows::Win32::UI::Input::KeyboardAndMouse::{
+                    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+                    VIRTUAL_KEY, VK_LWIN,
+                };
+                let inputs = [
+                    INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_LWIN, ..Default::default() } },
+                    },
+                    INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(b'H' as u16), ..Default::default() } },
+                    },
+                    INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(b'H' as u16), dwFlags: KEYEVENTF_KEYUP, ..Default::default() } },
+                    },
+                    INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_LWIN, dwFlags: KEYEVENTF_KEYUP, ..Default::default() } },
+                    },
+                ];
+                let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
             }
             LRESULT(0)
         }

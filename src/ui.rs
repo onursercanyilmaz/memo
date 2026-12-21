@@ -285,6 +285,9 @@ pub struct AppState {
     logical_w: f32,
     logical_h: f32,
     voice_enrolling: u8,
+    pub dictating: bool,
+    pub dictate_buf: String,
+    pub dictate_last_char: Option<std::time::Instant>,
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -465,6 +468,9 @@ impl AppState {
             logical_w: init_w,
             logical_h: init_h,
             voice_enrolling: 0,
+            dictating: false,
+            dictate_buf: String::new(),
+            dictate_last_char: None,
         };
         state.apply_dwm_style();
         state.reload_data();
@@ -605,6 +611,58 @@ impl AppState {
     pub fn invalidate(&self) {
         unsafe {
             let _ = InvalidateRect(self.hwnd, None, false);
+        }
+    }
+
+    pub fn toggle_dictation(&mut self) {
+        if self.dictating {
+            self.finish_dictation();
+        } else {
+            self.dictating = true;
+            self.dictate_buf.clear();
+            self.dictate_last_char = None;
+            self.creating_folder = false;
+            self.editing_clip_id = None;
+            self.status_message = Some(match self.settings.language {
+                crate::config::UiLanguage::Turkish => {
+                    "🎤 Dinleniyor... Konuşun (duraklayınca otomatik kaydedilir, Esc: İptal)".into()
+                }
+                _ => "🎤 Listening... Speak now (auto-saves after pause, Esc: Cancel)".into(),
+            });
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(self.hwnd, 42, 350, None);
+                let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(self.hwnd, 43, 180, None);
+            }
+            self.invalidate();
+        }
+    }
+
+    pub fn finish_dictation(&mut self) {
+        let text = self.dictate_buf.trim().to_string();
+        self.dictating = false;
+        self.dictate_buf.clear();
+        self.dictate_last_char = None;
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(self.hwnd, 42);
+            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(self.hwnd, 43);
+        }
+        if !text.is_empty() {
+            self.save_voice_clip(text, false);
+        } else {
+            self.invalidate();
+        }
+    }
+
+    pub fn check_dictation_autosave(&mut self) {
+        if !self.dictating {
+            return;
+        }
+        if let Some(last) = self.dictate_last_char {
+            if !self.dictate_buf.trim().is_empty()
+                && last.elapsed() >= std::time::Duration::from_millis(1800)
+            {
+                self.finish_dictation();
+            }
         }
     }
 
@@ -1330,14 +1388,7 @@ impl AppState {
                     self.invalidate();
                 }
                 UiAction::StartVoiceDictation => {
-                    unsafe {
-                        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                            self.hwnd,
-                            WM_DICTATE_OPEN,
-                            windows::Win32::Foundation::WPARAM(0),
-                            windows::Win32::Foundation::LPARAM(0),
-                        );
-                    }
+                    self.toggle_dictation();
                 }
                 UiAction::WebSearchSelected => {
                     self.web_search_selected();
@@ -1651,6 +1702,35 @@ impl AppState {
             return false;
         }
 
+        // 4b. Direct in-Memo Voice Dictation mode
+        if self.dictating {
+            match vk {
+                0x1B => {
+                    self.dictating = false;
+                    self.dictate_buf.clear();
+                    self.dictate_last_char = None;
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(self.hwnd, 42);
+                        let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(self.hwnd, 43);
+                    }
+                    self.status_message = None;
+                    self.invalidate();
+                    return true;
+                }
+                0x0D => {
+                    self.finish_dictation();
+                    return true;
+                }
+                0x08 => {
+                    self.dictate_buf.pop();
+                    self.dictate_last_char = Some(std::time::Instant::now());
+                    self.invalidate();
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+
         // 5. Search box Ctrl+A / Ctrl+V / Ctrl+E / Ctrl+G (Web) / Ctrl+M (Voice)
         if ctrl && !shift && !alt {
             if vk == 'G' as u32 {
@@ -1658,14 +1738,7 @@ impl AppState {
                 return true;
             }
             if vk == 'M' as u32 {
-                unsafe {
-                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                        self.hwnd,
-                        WM_DICTATE_OPEN,
-                        windows::Win32::Foundation::WPARAM(0),
-                        windows::Win32::Foundation::LPARAM(0),
-                    );
-                }
+                self.toggle_dictation();
                 return true;
             }
             if vk == 'A' as u32 && !self.search_query.is_empty() {
@@ -1854,6 +1927,12 @@ impl AppState {
         if ch.is_control() {
             return;
         }
+        if self.dictating {
+            self.dictate_buf.push(ch);
+            self.dictate_last_char = Some(std::time::Instant::now());
+            self.invalidate();
+            return;
+        }
         if self.editing_clip_id.is_some() {
             let byte_idx = self
                 .edit_buffer
@@ -1997,12 +2076,14 @@ impl AppState {
                     radiusX: 8.0,
                     radiusY: 8.0,
                 },
-                if self.creating_folder { &b_accent } else { &b_border },
-                if self.creating_folder { 1.8 } else { 1.0 },
+                if self.creating_folder || self.dictating { &b_accent } else { &b_border },
+                if self.creating_folder || self.dictating { 1.8 } else { 1.0 },
                 None,
             );
 
-            let search_label = if self.creating_folder {
+            let search_label = if self.dictating {
+                format!("🎤 {}|", self.dictate_buf)
+            } else if self.creating_folder {
                 format!("{} {}|", tr.new_folder_prompt, self.new_folder_name)
             } else if self.search_query.is_empty() {
                 if w < 520.0 {
@@ -2139,9 +2220,9 @@ impl AppState {
                 &self.fmt_center,
                 mic_rect,
                 "🎤",
-                &b_surface,
-                &b_border,
-                &b_pin,
+                if self.dictating { &b_accent_soft } else { &b_surface },
+                if self.dictating { &b_accent } else { &b_border },
+                if self.dictating { &b_accent } else { &b_pin },
             );
             hits.push(HitRect {
                 rect: mic_rect,
