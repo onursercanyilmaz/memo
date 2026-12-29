@@ -32,7 +32,7 @@
 - **Shared Core:** Embedded **SQLite (WAL mode) + FTS5** full-text index with automatic substring fallback, deduplication, and retention protection.
 
 <div align="center">
-  <img src="https://raw.githubusercontent.com/onursercanyilmaz/memo/main/assets/preview.png" alt="Memo Clipboard Manager UI Preview" width="820" />
+  <img src="https://raw.githubusercontent.com/onursercanyilmaz/memo/main/assets/demo.gif" alt="Memo Clipboard Manager Demo" width="820" />
 </div>
 
 ---
